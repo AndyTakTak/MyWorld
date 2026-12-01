@@ -1,6 +1,6 @@
 # MyWorld
 
-0.1.0-preview • A first-person walk through an endless European countryside.
+0.1.1-preview • A first-person walk through an endless European countryside.
 
 Independent experimental adaptation of [The Golden Line](https://github.com/StarKnightt/golden-line) by Prasenjit Nayak (MIT). The original repository is not modified. MyWorld retains its WebGPU terrain, atmosphere, vegetation, water and landscape structures, but replaces the train, cinematic camera, train audio and steam with a player-controlled camera.
 
@@ -14,6 +14,11 @@ Independent experimental adaptation of [The Golden Line](https://github.com/Star
 - T: change time of day.
 - R: reset to spawn.
 - H: toggle HUD.
+- Mouse sensitivity slider in the pause menu.
+
+## 0.1.1 camera fix
+
+Raw pointer input when supported, independent yaw/pitch, bounded pitch, reduced adjustable sensitivity, time-based camera smoothing and small physics substeps to reduce view-dependent changes in perceived speed. Browser/GPU confirmation pending.
 
 ## Build locally
 

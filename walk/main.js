@@ -19,6 +19,15 @@ import {clamp} from './core/math.js';
 const ui=Object.fromEntries(['overlay','status','start','hud','readout','reticle'].map(id=>[id,document.getElementById(id)]));
 const keys=new Set();
 let locked=false, yaw=Math.PI, pitch=-0.03, showHud=true;
+let targetYaw=yaw,targetPitch=pitch, lockAt=0;
+const lookLimit=Math.PI/2-0.09;
+let sensitivity=0.0012;
+const wrapAngle=a=>Math.atan2(Math.sin(a),Math.cos(a));
+function updateLook(dt){
+  const k=1-Math.exp(-dt/0.04);
+  yaw=wrapAngle(yaw+wrapAngle(targetYaw-yaw)*k);
+  pitch=clamp(pitch+(targetPitch-pitch)*k,-lookLimit,lookLimit);
+}
 const eye=1.69, walkSpeed=2.1, runSpeed=5.8;
 const world=createWorld(SEED), {track,terrain:land}=world;
 const player={x:track.X(START_Z)+25,z:START_Z,y:0,vy:0,grounded:true,distance:0};
@@ -35,7 +44,7 @@ function floorAt(x,z,previousY=Infinity){
 function reset(){
   player.x=track.X(START_Z)+25;player.z=START_Z;
   player.y=floorAt(player.x,player.z);player.vy=0;player.grounded=true;player.distance=0;
-  yaw=Math.PI;pitch=-0.03;
+  yaw=targetYaw=Math.PI;pitch=targetPitch=-0.03;
 }
 reset();
 function tickPlayer(dt){
@@ -92,7 +101,11 @@ async function boot(){
   const frame={dt:0,time:0,sFront:0,speed:0,originZ:0,camera,cameraTrue,shotId:'walk',interior:false,tunnelFactor:0,trainInTunnel:false,params:tod.params,director:false,jumped:false,cut:0,clearPoles:null,dazzle:0};
   let focus=Infinity, dirty=true, resetRequested=false;
   function step(dt, jump=false){
-    tickPlayer(dt);frame.time+=dt;
+    // Real elapsed time, with small physics substeps: speed does not change with view-dependent GPU load.
+    updateLook(dt);
+    const steps=Math.max(1,Math.ceil(dt/(1/120)));
+    for(let i=0;i<steps;i++)tickPlayer(dt/steps);
+    frame.time+=dt;
     const shifted=origin.update(player.z);
     if(Math.abs(player.z-focus)>40||jump){focus=player.z;streamer.setFocus(focus);}
     streamer.apply(jump?12:2);
@@ -139,9 +152,22 @@ async function boot(){
   await once();await renderer.backend.device.queue.onSubmittedWorkDone();
   ui.status.textContent='A quiet countryside awaits. No route, no train. Just you and the landscape.';
   ui.start.disabled=false;
-  ui.start.addEventListener('click',()=>{try{const p=canvas.requestPointerLock();p?.catch?.(e=>{ui.status.textContent='Mouse capture failed: '+e.message;});}catch(e){ui.status.textContent=e.message;}});
-  document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===canvas;keys.clear();ui.overlay.hidden=locked;ui.reticle.hidden=!locked||!showHud;if(!locked){ui.start.textContent='Resume exploring';ui.status.textContent='Paused. Click to continue.';}});
-  document.addEventListener('mousemove',e=>{if(!locked)return;yaw-=e.movementX*0.0022;pitch=clamp(pitch-e.movementY*0.0022,-1.48,1.48);});
+  const slider=document.getElementById('sensitivity');
+  slider.addEventListener('input',()=>{sensitivity=Number(slider.value)*0.0001;document.getElementById('sensitivityValue').textContent=slider.value;});
+  ui.start.addEventListener('click',async()=>{
+    try{await canvas.requestPointerLock({unadjustedMovement:true});}
+    catch(e){try{await canvas.requestPointerLock();}catch(err){ui.status.textContent='Mouse capture failed: '+err.message;}}
+  });
+  document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===canvas;lockAt=clock();targetYaw=yaw;targetPitch=pitch;keys.clear();ui.overlay.hidden=locked;ui.reticle.hidden=!locked||!showHud;if(!locked){ui.start.textContent='Resume exploring';ui.status.textContent='Paused. Click to continue.';}});
+  document.addEventListener('mousemove',e=>{
+    if(!locked||clock()-lockAt<100)return;
+    const dx=e.movementX,dy=e.movementY;
+    if(!Number.isFinite(dx)||!Number.isFinite(dy))return;
+    // Ignore pointer-lock discontinuities, not ordinary mouse motion.
+    if(Math.abs(dx)>1000||Math.abs(dy)>1000)return;
+    targetYaw=wrapAngle(targetYaw-dx*sensitivity);
+    targetPitch=clamp(targetPitch-dy*sensitivity,-lookLimit,lookLimit);
+  });
   addEventListener('keydown',e=>{if(!locked)return;if(['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight'].includes(e.code)){keys.add(e.code);e.preventDefault();}if(e.repeat)return;if(e.code==='KeyR'){reset();resetRequested=true;}if(e.code==='KeyT'){tod.set(tod.t<.4?.62:tod.t<.85?1:.1);dirty=true;}if(e.code==='KeyH'){showHud=!showHud;ui.hud.hidden=!showHud;ui.reticle.hidden=!showHud;}});
   addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());
   let last=clock(),fps=60,display=0;
@@ -149,7 +175,7 @@ async function boot(){
     const now=clock(),raw=Math.max(0.001,(now-last)/1000);last=now;
     fps=fps*.95+(.05/raw);
     const jump=resetRequested;resetRequested=false;
-    step(Math.min(raw,0.05),jump);render();
+    step(Math.min(raw,0.25),jump);render();
     if(now-display>250){display=now;ui.readout.textContent=Math.round(player.distance)+' m walked | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');}
   });
   window.__myworld={player,world,renderer,camera,ready:true};
