@@ -1,6 +1,6 @@
 # MyWorld
 
-0.1.1-preview • A first-person walk through an endless European countryside.
+0.2.0-preview • A first-person walk and drive through an endless European countryside.
 
 Independent experimental adaptation of [The Golden Line](https://github.com/StarKnightt/golden-line) by Prasenjit Nayak (MIT). The original repository is not modified. MyWorld retains its WebGPU terrain, atmosphere, vegetation, water and landscape structures, but replaces the train, cinematic camera, train audio and steam with a player-controlled camera.
 
@@ -15,6 +15,10 @@ Independent experimental adaptation of [The Golden Line](https://github.com/Star
 - R: reset to spawn.
 - H: toggle HUD.
 - Mouse sensitivity slider in the pause menu.
+
+## 0.2.0 vehicle preview
+
+A small procedural sedan is parked next to spawn. Walk within 4.5 m and press E to enter. W accelerates, S brakes/reverses, A/D steer, Space brakes, C switches between chase and first-person camera. Stop to exit with E. R resets both player and vehicle. The model includes turning/rolling wheels, simple exterior and basic dashboard. The kinematic bicycle model has acceleration, braking, drag, forward/reverse speed caps (90 km/h / 22 km/h) and terrain/water restrictions. It is not a suspension or rigid-body simulation; full collisions with buildings and trees are still missing. Six CPU tests cover vehicle behavior. Browser rendering and driving feel require hardware testing.
 
 ## 0.1.1 camera fix
 

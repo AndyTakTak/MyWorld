@@ -15,6 +15,8 @@ import {createWorld} from './world/world.js';
 import {createStreamer} from './world/streamer.js';
 import {SEED,START_Z,LAYOUT_BEGIN_Z} from './world/config.js';
 import {clamp} from './core/math.js';
+import {createCarModel} from './car-model.js';
+import {driveStep} from './vehicle-physics.js';
 
 const ui=Object.fromEntries(['overlay','status','start','hud','readout','reticle'].map(id=>[id,document.getElementById(id)]));
 const keys=new Set();
@@ -32,6 +34,47 @@ const eye=1.69, walkSpeed=2.1, runSpeed=5.8;
 const world=createWorld(SEED), {track,terrain:land}=world;
 const player={x:track.X(START_Z)+25,z:START_Z,y:0,vy:0,grounded:true,distance:0};
 const minZ=LAYOUT_BEGIN_Z+1200;
+const car={x:0,y:0,z:0,heading:Math.PI,speed:0,steer:0,wheelAngle:0};
+let driving=false,chase=true,notice='',noticeUntil=0;
+function tell(message){notice=message;noticeUntil=clock()+2200;}
+function driveGround(x,z,previousY){
+  if(z<minZ||Math.abs(x-track.X(z))>1098)return NaN;
+  const y=floorAt(x,z,previousY);
+  const water=land.waterLevelAt(x,z);
+  if(water!==null&&y<water-.10)return NaN;
+  return y;
+}
+function resetCar(){
+  driving=false;chase=true;
+  car.x=player.x+3.4;car.z=player.z+1;
+  car.y=floorAt(car.x,car.z);car.heading=Math.PI;car.speed=car.steer=car.wheelAngle=0;
+}
+function toggleCar(){
+  if(driving){
+    if(Math.abs(car.speed)>.8){tell('Stop the car before exiting');return;}
+    for(const s of [-1,1]){
+      const x=car.x+s*Math.cos(car.heading)*1.8,z=car.z-s*Math.sin(car.heading)*1.8;
+      const y=driveGround(x,z,car.y);
+      if(!Number.isFinite(y)||Math.abs(y-car.y)>1.2)continue;
+      player.x=x;player.y=y;player.z=z;player.vy=0;player.grounded=true;
+      driving=false;car.speed=0;targetYaw=yaw=car.heading;targetPitch=pitch=0;
+      tell('On foot');return;
+    }
+    tell('No safe place to exit');return;
+  }
+  if(Math.hypot(player.x-car.x,player.z-car.z)>4.5){tell('Walk closer to the car (E)');return;}
+  driving=true;chase=true;player.x=car.x;player.y=car.y;player.z=car.z;player.vy=0;
+  targetYaw=yaw=car.heading;targetPitch=pitch=-.12;keys.clear();
+  tell('Driving: WASD, Space brake, C camera');
+}
+function tickCar(dt){
+  if(!locked)return;
+  const dx=car.x,dz=car.z;
+  const delta=driveStep(car,{forward:keys.has('KeyW'),reverse:keys.has('KeyS'),steer:Number(keys.has('KeyA'))-Number(keys.has('KeyD')),brake:keys.has('Space')},dt,driveGround);
+  yaw=wrapAngle(yaw+delta);targetYaw=wrapAngle(targetYaw+delta);
+  player.x=car.x;player.y=car.y;player.z=car.z;
+  player.distance+=Math.hypot(car.x-dx,car.z-dz);
+}
 const clock=()=>performance.now();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function floorAt(x,z,previousY=Infinity){
@@ -46,7 +89,7 @@ function reset(){
   player.y=floorAt(player.x,player.z);player.vy=0;player.grounded=true;player.distance=0;
   yaw=targetYaw=Math.PI;pitch=targetPitch=-0.03;
 }
-reset();
+reset();resetCar();
 function tickPlayer(dt){
   if(!locked){keys.clear();return;}
   const f=(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0);
@@ -59,6 +102,7 @@ function tickPlayer(dt){
   for(const [a,b] of [[dx,0],[0,dz]]){
     const x=player.x+a,z=Math.max(minZ,player.z+b);
     if(Math.abs(x-track.X(z))>1100) continue;
+    if(Math.hypot(x-car.x,z-car.z)<1.15 && Math.hypot(x-car.x,z-car.z)<Math.hypot(player.x-car.x,player.z-car.z))continue;
     const floor=floorAt(x,z,player.y), old=floorAt(player.x,player.z,player.y);
     const water=land.waterLevelAt(x,z);
     if(water!==null&&floor<water-0.18) continue;
@@ -75,6 +119,7 @@ async function boot(){
   const renderer=await createRenderer();
   const canvas=renderer.domElement;document.body.prepend(canvas);
   const scene=new THREE.Scene();
+  const carModel=createCarModel();scene.add(carModel.root);
   const camera=new THREE.PerspectiveCamera(67,innerWidth/innerHeight,0.12,14000);
   camera.rotation.order='YXZ';camera.layers.enable(LAYER.NO_REFLECT);
   function resize(){renderer.setPixelRatio(pixelRatioFor(innerWidth,innerHeight));renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
@@ -104,14 +149,29 @@ async function boot(){
     // Real elapsed time, with small physics substeps: speed does not change with view-dependent GPU load.
     updateLook(dt);
     const steps=Math.max(1,Math.ceil(dt/(1/120)));
-    for(let i=0;i<steps;i++)tickPlayer(dt/steps);
+    for(let i=0;i<steps;i++){if(driving)tickCar(dt/steps);else tickPlayer(dt/steps);}
     frame.time+=dt;
     const shifted=origin.update(player.z);
     if(Math.abs(player.z-focus)>40||jump){focus=player.z;streamer.setFocus(focus);}
     streamer.apply(jump?12:2);
-    cameraTrue.set(player.x,player.y+eye,player.z);
-    camera.position.set(cameraTrue.x,cameraTrue.y,cameraTrue.z-origin.z);
-    camera.rotation.set(pitch,yaw,0,'YXZ');camera.updateMatrixWorld(true);
+    carModel.update(car,origin.z,driving&&!chase);
+    if(driving&&chase){
+      const distance=6.4, tilt=clamp(-pitch+.30,.12,1.18);
+      const horizontal=distance*Math.cos(tilt);
+      const x=car.x+Math.sin(yaw)*horizontal,z=car.z+Math.cos(yaw)*horizontal;
+      const y=Math.max(car.y+1.05+distance*Math.sin(tilt),floorAt(x,z)+.55);
+      cameraTrue.set(x,y,z);
+      camera.position.set(x,y,z-origin.z);
+      camera.lookAt(car.x,car.y+.9,car.z-origin.z);
+    }else{
+      const seatX=driving?-.40:0, seatZ=driving?-.18:0;
+      const x=player.x+seatX*Math.cos(car.heading)+seatZ*Math.sin(car.heading);
+      const z=player.z-seatX*Math.sin(car.heading)+seatZ*Math.cos(car.heading);
+      cameraTrue.set(x,player.y+(driving?1.39:eye),z);
+      camera.position.set(x,cameraTrue.y,z-origin.z);
+      camera.rotation.set(pitch,yaw,0,'YXZ');
+    }
+    camera.updateMatrixWorld(true);
     lighting.cameraChanged();
     tod.update(dt);if(tod.wantsNewDay){tod.newDay();dirty=true;}
     atmosphere.apply(tod.params);lighting.apply(tod.params);
@@ -150,7 +210,7 @@ async function boot(){
   for(const m of mods)m.warmup?.(false);
   atmosphere.refreshEnvironment();
   await once();await renderer.backend.device.queue.onSubmittedWorkDone();
-  ui.status.textContent='A quiet countryside awaits. No route, no train. Just you and the landscape.';
+  ui.status.textContent='Explore on foot or drive the green sedan next to you.';
   ui.start.disabled=false;
   const slider=document.getElementById('sensitivity');
   slider.addEventListener('input',()=>{sensitivity=Number(slider.value)*0.0001;document.getElementById('sensitivityValue').textContent=slider.value;});
@@ -168,7 +228,7 @@ async function boot(){
     targetYaw=wrapAngle(targetYaw-dx*sensitivity);
     targetPitch=clamp(targetPitch-dy*sensitivity,-lookLimit,lookLimit);
   });
-  addEventListener('keydown',e=>{if(!locked)return;if(['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight'].includes(e.code)){keys.add(e.code);e.preventDefault();}if(e.repeat)return;if(e.code==='KeyR'){reset();resetRequested=true;}if(e.code==='KeyT'){tod.set(tod.t<.4?.62:tod.t<.85?1:.1);dirty=true;}if(e.code==='KeyH'){showHud=!showHud;ui.hud.hidden=!showHud;ui.reticle.hidden=!showHud;}});
+  addEventListener('keydown',e=>{if(!locked)return;if(['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight'].includes(e.code)){keys.add(e.code);e.preventDefault();}if(e.repeat)return;if(e.code==='KeyE'){toggleCar();}if(e.code==='KeyC'&&driving){chase=!chase;targetYaw=yaw=car.heading;targetPitch=pitch=-.12;}if(e.code==='KeyR'){reset();resetCar();resetRequested=true;}if(e.code==='KeyT'){tod.set(tod.t<.4?.62:tod.t<.85?1:.1);dirty=true;}if(e.code==='KeyH'){showHud=!showHud;ui.hud.hidden=!showHud;ui.reticle.hidden=!showHud;}});
   addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());
   let last=clock(),fps=60,display=0;
   renderer.setAnimationLoop(()=>{
@@ -176,8 +236,8 @@ async function boot(){
     fps=fps*.95+(.05/raw);
     const jump=resetRequested;resetRequested=false;
     step(Math.min(raw,0.25),jump);render();
-    if(now-display>250){display=now;ui.readout.textContent=Math.round(player.distance)+' m walked | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');}
+    if(now-display>250){display=now;ui.readout.textContent=(driving?Math.round(Math.abs(car.speed)*3.6)+' km/h'+(car.speed<-.1?' · R':'')+' | E exit · C camera':Math.round(player.distance)+' m explored | '+(Math.hypot(player.x-car.x,player.z-car.z)<4.5?'E enter car':'On foot'))+' | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');document.getElementById('notice').textContent=clock()<noticeUntil?notice:'';}
   });
-  window.__myworld={player,world,renderer,camera,ready:true};
+  window.__myworld={player,car,world,renderer,camera,get driving(){return driving;},ready:true};
 }
 boot().catch(e=>{console.error(e);ui.status.textContent='Unable to start: '+e.message+' — use Chrome or Edge with WebGPU enabled.';ui.start.disabled=true;});
