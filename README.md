@@ -1,6 +1,6 @@
-# MyWorld
+# Drogi Pogranicza / MyWorld
 
-0.2.1-preview • A first-person walk and drive through an endless European countryside.
+0.3.0-preview • A small transport game set in a fictional Eastern European countryside, 1989.
 
 Independent experimental adaptation of [The Golden Line](https://github.com/StarKnightt/golden-line) by Prasenjit Nayak (MIT). The original repository is not modified. MyWorld retains its WebGPU terrain, atmosphere, vegetation, water and landscape structures, but replaces the train, cinematic camera, train audio and steam with a player-controlled camera.
 
@@ -15,6 +15,12 @@ Independent experimental adaptation of [The Golden Line](https://github.com/Star
 - R: reset to spawn.
 - H: toggle HUD.
 - Mouse sensitivity slider in the pause menu.
+
+## 0.3.0: first playable transport loop
+
+Based on the [Drogi Pogranicza concept](https://app.notion.com/p/4143f32794fb81f8ba03d47535dfab37). Brzeziny and Kamienica are two fixed service stops with a generated road on the former railway formation. The route retains legacy bridge/tunnel structures. Start with a used sedan and 40 fictional crowns. Stop within 20 m of a service point with the car nearby. J accepts/delivers a transport job, B buys fuel, N repairs, 1 buys a crate, 2 sells it. K saves locally; the pause menu can load local saves or export/import JSON. The seed and generator version are fixed; the save contains player, car and economy state. Fuel and wear change with travel. R resets position with emergency minimum fuel/condition only when stranded. F still enables free camera without moving the player.
+
+This is an experimental web build, not a Unity port. Two service stops (not full autonomous settlements), one currency, a single procedural road corridor, simplified economy and vehicle physics. No NPC traffic, border checks, AI events, evolving towns, full collisions or road network yet. Six new economy tests plus existing vehicle and flight tests are part of CI. Browser playtesting required.
 
 ## 0.2.1 free camera
 
@@ -41,7 +47,7 @@ Open http://localhost:4173. The build downloads the pinned upstream snapshot, ov
 
 ## Architecture and limitations
 
-The original procedural terrain is an endless northward corridor, not an unrestricted infinite 2D world. This preview lets you explore laterally within the generated terrain corridor, and walk back to a safe lower boundary. Original tracks and railway buildings remain as part of the landscape; no locomotive is rendered. Vegetation detail is optimized for the original railway corridor. Terrain following, water/slope limits and jumping are preliminary; building and tree collisions are not implemented. No claim is made that the graphics or FPS match the upstream camera benchmark from a pedestrian viewpoint.
+The original procedural terrain is an endless northward corridor, not an unrestricted infinite 2D world. This preview lets you explore laterally within the generated terrain corridor, and walk back to a safe lower boundary. The road replaces the rendered rails on the former track formation; railway-inspired buildings and bridge/tunnel shells remain. Vegetation detail is optimized for the original railway corridor. Terrain following, water/slope limits and jumping are preliminary; building and tree collisions are not implemented. No claim is made that the graphics or FPS match the upstream camera benchmark from a pedestrian viewpoint.
 
 The upstream renderer is retained instead of recreating its visual quality from scratch. Source is pinned in `scripts/build.mjs`, while MyWorld's source is under `walk/`. The build copies the original MIT license; see LICENSE. No runtime requests for textures/models are needed by the built page.
 

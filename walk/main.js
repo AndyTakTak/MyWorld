@@ -18,6 +18,8 @@ import {clamp} from './core/math.js';
 import {createCarModel} from './car-model.js';
 import {driveStep} from './vehicle-physics.js';
 import {flightStep,FLY_SPEED,BOOST_SPEED} from './free-camera.js';
+import {newEconomy,consume,service,validEconomy} from './economy.js';
+import {createRoad,createServiceModel,roadY,ROAD_HALF} from './road.js';
 
 const ui=Object.fromEntries(['overlay','status','start','hud','readout','reticle'].map(id=>[id,document.getElementById(id)]));
 const keys=new Set();
@@ -35,6 +37,40 @@ const eye=1.69, walkSpeed=2.1, runSpeed=5.8;
 const world=createWorld(SEED), {track,terrain:land}=world;
 const player={x:track.X(START_Z)+25,z:START_Z,y:0,vy:0,grounded:true,distance:0};
 const minZ=LAYOUT_BEGIN_Z+1200;
+const economy=newEconomy();
+function makeSite(name,z){
+  // Deterministically choose a safe, non-bridge/non-tunnel section.
+  for(let i=0;i<60;i++,z+=15){
+    const st=land.lineStateAt(z), x=track.X(z)+5.5;
+    if(!st.bridge&&!st.tunnel&&land.waterLevelAt(x,z)===null&&Math.abs(land.height(x,z,true)-roadY(track,z))<3)return {name,z,x,y:land.height(x,z,true)};
+  }
+  return {name,z,x:track.X(z)+5.5,y:land.height(track.X(z)+5.5,z,true)};
+}
+const sites=[makeSite('Brzeziny',START_Z),makeSite('Kamienica',START_Z+1200)];
+const nearSite=()=>sites.findIndex(s=>Math.hypot(player.x-s.x,player.z-s.z)<20);
+function interact(action){
+  if(flying)return;
+  const n=nearSite();
+  if(n<0){tell('Podejdź lub podjedź do punktu obsługi');return;}
+  if(Math.abs(car.speed)>.8){tell('Zatrzymaj samochód');return;}
+  if(Math.hypot(car.x-sites[n].x,car.z-sites[n].z)>25){tell('Podjedź samochodem do punktu obsługi');return;}
+  tell(service(economy,n,action));
+}
+const saveKey='myworld-borderroads-v1';
+function snapshot(){return {version:1,seed:SEED,player:{...player},car:{...car,speed:0},economy:{...economy},driving,yaw,pitch};}
+function applySave(s){
+  if(!s||s.version!==1||s.seed!==SEED||!validEconomy(s.economy))throw Error('Nieprawidłowy zapis świata');
+  for(const [obj,fields] of [[s.player,['x','y','z','distance']],[s.car,['x','y','z','heading','steer','wheelAngle']]]){
+    if(!obj||!fields.every(k=>Number.isFinite(obj[k]))||obj.z<minZ||obj.z>1e8||Math.abs(obj.x-track.X(obj.z))>1100)throw Error('Nieprawidłowa pozycja');
+  }
+  Object.assign(player,s.player,{vy:0,grounded:true});Object.assign(car,s.car,{speed:0,steer:0});
+  Object.assign(economy,s.economy);driving=s.driving===true;chase=true;flying=false;previousLook=null;
+  if(driving)Object.assign(player,{x:car.x,y:car.y,z:car.z});
+  yaw=targetYaw=Number.isFinite(s.yaw)?wrapAngle(s.yaw):car.heading;
+  pitch=targetPitch=Number.isFinite(s.pitch)?clamp(s.pitch,-lookLimit,lookLimit):0;
+}
+function saveLocal(){try{localStorage.setItem(saveKey,JSON.stringify(snapshot()));tell('Zapisano grę');}catch{tell('Zapis lokalny niedostępny: użyj eksportu JSON w menu');}}
+
 const car={x:0,y:0,z:0,heading:Math.PI,speed:0,steer:0,wheelAngle:0};
 let driving=false,chase=true,notice='',noticeUntil=0;
 let flying=false, previousLook=null;
@@ -44,12 +80,12 @@ function driveGround(x,z,previousY){
   if(z<minZ||Math.abs(x-track.X(z))>1098)return NaN;
   const y=floorAt(x,z,previousY);
   const water=land.waterLevelAt(x,z);
-  if(water!==null&&y<water-.10)return NaN;
+  if(water!==null&&y<water-.10&&!(land.lineStateAt(z).bridge&&Math.abs(land.perpendicularD(x,z))<ROAD_HALF))return NaN;
   return y;
 }
 function resetCar(){
   driving=false;chase=true;
-  car.x=player.x+3.4;car.z=player.z+1;
+  car.z=sites[0].z+3;car.x=track.X(car.z)+1.4;
   car.y=floorAt(car.x,car.z);car.heading=Math.PI;car.speed=car.steer=car.wheelAngle=0;
 }
 function toggleCar(){
@@ -73,22 +109,23 @@ function toggleCar(){
 function tickCar(dt){
   if(!locked)return;
   const dx=car.x,dz=car.z;
+  if(economy.fuel<=0||economy.wear>=100){car.speed=0;return;}
   const delta=driveStep(car,{forward:keys.has('KeyW'),reverse:keys.has('KeyS'),steer:Number(keys.has('KeyA'))-Number(keys.has('KeyD')),brake:keys.has('Space')},dt,driveGround);
   yaw=wrapAngle(yaw+delta);targetYaw=wrapAngle(targetYaw+delta);
   player.x=car.x;player.y=car.y;player.z=car.z;
-  player.distance+=Math.hypot(car.x-dx,car.z-dz);
+  const metres=Math.hypot(car.x-dx,car.z-dz);player.distance+=metres;consume(economy,metres,Math.abs(land.perpendicularD(car.x,car.z))>ROAD_HALF);
 }
 const clock=()=>performance.now();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function floorAt(x,z,previousY=Infinity){
   const natural=land.height(x,z,true), d=Math.abs(land.perpendicularD(x,z));
   const state=land.lineStateAt(z);
-  if(d<2.1 && (state.bridge||state.tunnel) && Math.abs(previousY-track.Y(z))<3) return track.Y(z);
-  if(d<1.6&&!state.bridge&&!state.tunnel) return Math.max(natural,track.Y(z)-0.17);
+  if(d<ROAD_HALF && (state.bridge||state.tunnel) && Math.abs(previousY-track.Y(z))<3) return roadY(track,z);
+  if(d<ROAD_HALF&&!state.bridge&&!state.tunnel) return roadY(track,z);
   return natural;
 }
 function reset(){
-  player.x=track.X(START_Z)+25;player.z=START_Z;
+  player.z=sites[0].z;player.x=track.X(player.z)-1.4;
   player.y=floorAt(player.x,player.z);player.vy=0;player.grounded=true;player.distance=0;
   yaw=targetYaw=Math.PI;pitch=targetPitch=-0.03;
 }
@@ -108,7 +145,7 @@ function tickPlayer(dt){
     if(Math.hypot(x-car.x,z-car.z)<1.15 && Math.hypot(x-car.x,z-car.z)<Math.hypot(player.x-car.x,player.z-car.z))continue;
     const floor=floorAt(x,z,player.y), old=floorAt(player.x,player.z,player.y);
     const water=land.waterLevelAt(x,z);
-    if(water!==null&&floor<water-0.18) continue;
+    if(water!==null&&floor<water-0.18&&!(land.lineStateAt(z).bridge&&Math.abs(land.perpendicularD(x,z))<ROAD_HALF)) continue;
     if(floor-old>Math.max(0.18,Math.hypot(a,b)*1.25)) continue;
     player.distance+=Math.hypot(x-player.x,z-player.z);player.x=x;player.z=z;
   }
@@ -137,6 +174,8 @@ async function boot(){
   const origin=createOrigin(),streamer=createStreamer(world);
   const terrain=createTerrainChunks({scene,origin,material:createTerrainMaterial({textures,atmosphere}),trackY:track.Y});
   streamer.onChunk(terrain);
+  streamer.onChunk(createRoad(scene,origin,track));
+  const serviceModels=sites.map(site=>{const m=createServiceModel(site);scene.add(m);return m;});
   const ctx={THREE,renderer,scene,camera,post,world,origin,streamer,atmosphere,lighting,textures,tod,LAYER,g,horizonVisibility,params:new URLSearchParams(location.search)};
   const mods=[];
   for(const [label,factory] of [['Buildings and bridges',createStructures],['Trees and fields',createVegetation],['Lakes and rivers',createWater]]){
@@ -193,6 +232,7 @@ async function boot(){
     if(Math.abs(viewZ-focus)>40||jump){focus=viewZ;streamer.setFocus(focus);}
     streamer.apply(jump?12:flying?5:2);
     carModel.update(car,origin.z,driving&&!chase&&!flying);
+    serviceModels.forEach((m,i)=>{const s=sites[i];m.position.set(s.x,s.y,s.z-origin.z);m.visible=Math.abs(s.z-viewZ)<3000;});
     if(flying){
       cameraTrue.set(fly.x,fly.y,fly.z);
       camera.position.set(fly.x,fly.y,fly.z-origin.z);
@@ -252,7 +292,18 @@ async function boot(){
   for(const m of mods)m.warmup?.(false);
   atmosphere.refreshEnvironment();
   await once();await renderer.backend.device.queue.onSubmittedWorkDone();
-  ui.status.textContent='Explore on foot or drive the green sedan next to you.';
+  ui.status.textContent='Rok 1989. Stary samochód, 40 koron i dwa punkty handlowe. Podejdź do auta (E), przyjmij zlecenie (J), jedź do drugiej osady.';
+  document.getElementById('exportSave').onclick=()=>{
+    const blob=new Blob([JSON.stringify(snapshot(),null,2)],{type:'application/json'});
+    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='drogi-pogranicza.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+  };
+  document.getElementById('importSave').onchange=async e=>{
+    try{const file=e.target.files[0];if(!file)return;applySave(JSON.parse(await file.text()));resetRequested=true;ui.status.textContent='Wczytano zapis. Kliknij, aby kontynuować.';}
+    catch(err){ui.status.textContent=err.message;}e.target.value='';
+  };
+  document.getElementById('loadSave').onclick=()=>{
+    try{const raw=localStorage.getItem(saveKey);if(!raw)throw Error('Brak lokalnego zapisu');applySave(JSON.parse(raw));resetRequested=true;ui.status.textContent='Wczytano zapis.';}catch(err){ui.status.textContent=err.message;}
+  };
   ui.start.disabled=false;
   const slider=document.getElementById('sensitivity');
   slider.addEventListener('input',()=>{sensitivity=Number(slider.value)*0.0001;document.getElementById('sensitivityValue').textContent=slider.value;});
@@ -270,7 +321,7 @@ async function boot(){
     targetYaw=wrapAngle(targetYaw-dx*sensitivity);
     targetPitch=clamp(targetPitch-dy*sensitivity,-lookLimit,lookLimit);
   });
-  addEventListener('keydown',e=>{if(!locked)return;if(['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','ControlLeft','ControlRight'].includes(e.code)){keys.add(e.code);e.preventDefault();}if(e.repeat)return;if(e.code==='KeyF'){toggleFlight();}if(e.code==='KeyE'&&!flying){toggleCar();}if(e.code==='KeyC'&&driving&&!flying){chase=!chase;targetYaw=yaw=car.heading;targetPitch=pitch=-.12;}if(e.code==='KeyR'){flying=false;previousLook=null;reset();resetCar();resetRequested=true;}if(e.code==='KeyT'){tod.set(tod.t<.4?.62:tod.t<.85?1:.1);dirty=true;}if(e.code==='KeyH'){showHud=!showHud;ui.hud.hidden=!showHud;ui.reticle.hidden=!showHud;}});
+  addEventListener('keydown',e=>{if(!locked)return;if(['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','ControlLeft','ControlRight'].includes(e.code)){keys.add(e.code);e.preventDefault();}if(e.repeat)return;if(e.code==='KeyJ')interact('job');if(e.code==='KeyB')interact('fuel');if(e.code==='KeyN')interact('repair');if(e.code==='Digit1')interact('buy');if(e.code==='Digit2')interact('sell');if(e.code==='KeyK')saveLocal();if(e.code==='KeyF'){toggleFlight();}if(e.code==='KeyE'&&!flying){toggleCar();}if(e.code==='KeyC'&&driving&&!flying){chase=!chase;targetYaw=yaw=car.heading;targetPitch=pitch=-.12;}if(e.code==='KeyR'){flying=false;previousLook=null;reset();resetCar();resetRequested=true;if(economy.fuel<=0)economy.fuel=.5;if(economy.wear>=100)economy.wear=95;}if(e.code==='KeyT'){tod.set(tod.t<.4?.62:tod.t<.85?1:.1);dirty=true;}if(e.code==='KeyH'){showHud=!showHud;ui.hud.hidden=!showHud;ui.reticle.hidden=!showHud;}});
   addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());
   let last=clock(),fps=60,display=0;
   renderer.setAnimationLoop(()=>{
@@ -278,8 +329,14 @@ async function boot(){
     fps=fps*.95+(.05/raw);
     const jump=resetRequested;resetRequested=false;
     step(Math.min(raw,0.25),jump);render();
-    if(now-display>250){display=now;ui.readout.textContent=(flying?'FREE CAMERA | '+Math.round((keys.has('ShiftLeft')||keys.has('ShiftRight')?BOOST_SPEED:FLY_SPEED)*3.6)+' km/h max | '+Math.round(fly.y-land.height(fly.x,fly.z,true))+' m AGL | F return':driving?Math.round(Math.abs(car.speed)*3.6)+' km/h'+(car.speed<-.1?' · R':'')+' | E exit · C camera':Math.round(player.distance)+' m explored | '+(Math.hypot(player.x-car.x,player.z-car.z)<4.5?'E enter car':'On foot'))+' | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');document.getElementById('notice').textContent=clock()<noticeUntil?notice:'';}
+    if(now-display>250){display=now;ui.readout.textContent=(flying?'FREE CAMERA | '+Math.round((keys.has('ShiftLeft')||keys.has('ShiftRight')?BOOST_SPEED:FLY_SPEED)*3.6)+' km/h max | '+Math.round(fly.y-land.height(fly.x,fly.z,true))+' m AGL | F return':driving?Math.round(Math.abs(car.speed)*3.6)+' km/h'+(car.speed<-.1?' · R':'')+' | E exit · C camera':Math.round(player.distance)+' m explored | '+(Math.hypot(player.x-car.x,player.z-car.z)<4.5?'E enter car':'On foot'))+' | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');document.getElementById('notice').textContent=clock()<noticeUntil?notice:'';
+      const n=nearSite(),dest=economy.job?sites[economy.job.to]:sites[n===0?1:0];
+      const distance=Math.hypot(player.x-dest.x,player.z-dest.z);
+      const bearing=dest.z>=player.z?'na północ (+Z)':'na południe (-Z)';
+      document.getElementById('economy').textContent=economy.money.toFixed(0)+' kor. | Paliwo '+economy.fuel.toFixed(1)+' l | Zużycie '+economy.wear.toFixed(0)+'% | Towar '+economy.goods+'/4 | Dostawy '+economy.deliveries;
+      document.getElementById('mission').textContent=(economy.job?'Ładunek: '+dest.name+' / '+economy.job.pay+' kor.':'Cel: '+dest.name)+' · '+Math.round(distance)+' m '+bearing;
+      document.getElementById('services').textContent=n>=0&&!flying?sites[n].name+' | J transport · B paliwo (3 kor./l) · N naprawa (12 kor.) · 1 kup ('+(n===0?5:11)+') · 2 sprzedaj ('+(n===0?4:9)+')':economy.fuel<=0?'Brak paliwa - R powrót awaryjny do Brzezin':'F kamera · K zapis · E samochód';}
   });
-  window.__myworld={player,car,world,renderer,camera,get driving(){return driving;},get flying(){return flying;},fly,ready:true};
+  window.__myworld={player,car,economy,sites,world,renderer,camera,get driving(){return driving;},get flying(){return flying;},fly,ready:true};
 }
 boot().catch(e=>{console.error(e);ui.status.textContent='Unable to start: '+e.message+' — use Chrome or Edge with WebGPU enabled.';ui.start.disabled=true;});
