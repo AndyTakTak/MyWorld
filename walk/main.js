@@ -20,6 +20,7 @@ import {driveStep} from './vehicle-physics.js';
 import {flightStep,FLY_SPEED,BOOST_SPEED} from './free-camera.js';
 import {newEconomy,consume,service,validEconomy} from './economy.js';
 import {createRoad,createServiceModel,roadY,ROAD_HALF} from './road.js';
+import {createWorldMap} from './world-map.js';
 
 const ui=Object.fromEntries(['overlay','status','start','hud','readout','reticle'].map(id=>[id,document.getElementById(id)]));
 const keys=new Set();
@@ -307,11 +308,26 @@ async function boot(){
   ui.start.disabled=false;
   const slider=document.getElementById('sensitivity');
   slider.addEventListener('input',()=>{sensitivity=Number(slider.value)*0.0001;document.getElementById('sensitivityValue').textContent=slider.value;});
-  ui.start.addEventListener('click',async()=>{
+  let mapOpen=false;
+  async function captureMouse(){
     try{await canvas.requestPointerLock({unadjustedMovement:true});}
-    catch(e){try{await canvas.requestPointerLock();}catch(err){ui.status.textContent='Mouse capture failed: '+err.message;}}
-  });
-  document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===canvas;lockAt=clock();targetYaw=yaw;targetPitch=pitch;keys.clear();ui.overlay.hidden=locked;ui.reticle.hidden=!locked||!showHud;if(!locked){ui.start.textContent='Resume exploring';ui.status.textContent='Paused. Click to continue.';}});
+    catch(e){try{await canvas.requestPointerLock();}catch(err){ui.status.textContent='Mouse capture failed: '+err.message;ui.overlay.hidden=false;}}
+  }
+  const worldMap=createWorldMap({world,sites,player,car,fly,economy,isFlying:()=>flying,minZ,onClose:closeMap});
+  function openMap(){
+    if(mapOpen)return;
+    mapOpen=true;locked=false;keys.clear();ui.overlay.hidden=true;ui.reticle.hidden=true;
+    worldMap.show();
+    if(document.pointerLockElement===canvas)document.exitPointerLock();
+  }
+  function closeMap(resume){
+    if(!mapOpen)return;
+    mapOpen=false;worldMap.hide();keys.clear();ui.overlay.hidden=false;ui.reticle.hidden=true;
+    ui.status.textContent='Pauza. Kliknij, aby kontynuować.';ui.start.textContent='Wróć do gry';
+    if(resume)captureMouse();
+  }
+  ui.start.addEventListener('click',captureMouse);
+  document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===canvas;lockAt=clock();targetYaw=yaw;targetPitch=pitch;keys.clear();ui.overlay.hidden=locked||mapOpen;ui.reticle.hidden=!locked||!showHud||mapOpen;if(!locked&&!mapOpen){ui.start.textContent='Resume exploring';ui.status.textContent='Paused. Click to continue.';}});
   document.addEventListener('mousemove',e=>{
     if(!locked||clock()-lockAt<100)return;
     const dx=e.movementX,dy=e.movementY;
@@ -321,11 +337,12 @@ async function boot(){
     targetYaw=wrapAngle(targetYaw-dx*sensitivity);
     targetPitch=clamp(targetPitch-dy*sensitivity,-lookLimit,lookLimit);
   });
-  addEventListener('keydown',e=>{if(!locked)return;if(['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','ControlLeft','ControlRight'].includes(e.code)){keys.add(e.code);e.preventDefault();}if(e.repeat)return;if(e.code==='KeyJ')interact('job');if(e.code==='KeyB')interact('fuel');if(e.code==='KeyN')interact('repair');if(e.code==='Digit1')interact('buy');if(e.code==='Digit2')interact('sell');if(e.code==='KeyK')saveLocal();if(e.code==='KeyF'){toggleFlight();}if(e.code==='KeyE'&&!flying){toggleCar();}if(e.code==='KeyC'&&driving&&!flying){chase=!chase;targetYaw=yaw=car.heading;targetPitch=pitch=-.12;}if(e.code==='KeyR'){flying=false;previousLook=null;reset();resetCar();resetRequested=true;if(economy.fuel<=0)economy.fuel=.5;if(economy.wear>=100)economy.wear=95;}if(e.code==='KeyT'){tod.set(tod.t<.4?.62:tod.t<.85?1:.1);dirty=true;}if(e.code==='KeyH'){showHud=!showHud;ui.hud.hidden=!showHud;ui.reticle.hidden=!showHud;}});
+  addEventListener('keydown',e=>{if(mapOpen){if(e.code==='KeyM'&&!e.repeat){e.preventDefault();closeMap(true);}else if(e.code==='Escape'&&!e.repeat){e.preventDefault();closeMap(false);}return;}if(!locked)return;if(e.code==='KeyM'&&!e.repeat){e.preventDefault();openMap();return;}if(['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','ControlLeft','ControlRight'].includes(e.code)){keys.add(e.code);e.preventDefault();}if(e.repeat)return;if(e.code==='KeyJ')interact('job');if(e.code==='KeyB')interact('fuel');if(e.code==='KeyN')interact('repair');if(e.code==='Digit1')interact('buy');if(e.code==='Digit2')interact('sell');if(e.code==='KeyK')saveLocal();if(e.code==='KeyF'){toggleFlight();}if(e.code==='KeyE'&&!flying){toggleCar();}if(e.code==='KeyC'&&driving&&!flying){chase=!chase;targetYaw=yaw=car.heading;targetPitch=pitch=-.12;}if(e.code==='KeyR'){flying=false;previousLook=null;reset();resetCar();resetRequested=true;if(economy.fuel<=0)economy.fuel=.5;if(economy.wear>=100)economy.wear=95;}if(e.code==='KeyT'){tod.set(tod.t<.4?.62:tod.t<.85?1:.1);dirty=true;}if(e.code==='KeyH'){showHud=!showHud;ui.hud.hidden=!showHud;ui.reticle.hidden=!showHud;}});
   addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());
   let last=clock(),fps=60,display=0;
   renderer.setAnimationLoop(()=>{
     const now=clock(),raw=Math.max(0.001,(now-last)/1000);last=now;
+    if(mapOpen)return;
     fps=fps*.95+(.05/raw);
     const jump=resetRequested;resetRequested=false;
     step(Math.min(raw,0.25),jump);render();
@@ -335,7 +352,7 @@ async function boot(){
       const bearing=dest.z>=player.z?'na północ (+Z)':'na południe (-Z)';
       document.getElementById('economy').textContent=economy.money.toFixed(0)+' kor. | Paliwo '+economy.fuel.toFixed(1)+' l | Zużycie '+economy.wear.toFixed(0)+'% | Towar '+economy.goods+'/4 | Dostawy '+economy.deliveries;
       document.getElementById('mission').textContent=(economy.job?'Ładunek: '+dest.name+' / '+economy.job.pay+' kor.':'Cel: '+dest.name)+' · '+Math.round(distance)+' m '+bearing;
-      document.getElementById('services').textContent=n>=0&&!flying?sites[n].name+' | J transport · B paliwo (3 kor./l) · N naprawa (12 kor.) · 1 kup ('+(n===0?5:11)+') · 2 sprzedaj ('+(n===0?4:9)+')':economy.fuel<=0?'Brak paliwa - R powrót awaryjny do Brzezin':'F kamera · K zapis · E samochód';}
+      document.getElementById('services').textContent=n>=0&&!flying?sites[n].name+' | J transport · B paliwo (3 kor./l) · N naprawa (12 kor.) · 1 kup ('+(n===0?5:11)+') · 2 sprzedaj ('+(n===0?4:9)+')':economy.fuel<=0?'Brak paliwa - R powrót awaryjny do Brzezin':'M mapa · F kamera · K zapis · E samochód';}
   });
   window.__myworld={player,car,economy,sites,world,renderer,camera,get driving(){return driving;},get flying(){return flying;},fly,ready:true};
 }

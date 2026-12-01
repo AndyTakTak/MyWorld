@@ -1,6 +1,6 @@
 # Drogi Pogranicza / MyWorld
 
-0.3.0-preview • A small transport game set in a fictional Eastern European countryside, 1989.
+0.3.1-preview • A small transport game set in a fictional Eastern European countryside, 1989.
 
 Independent experimental adaptation of [The Golden Line](https://github.com/StarKnightt/golden-line) by Prasenjit Nayak (MIT). The original repository is not modified. MyWorld retains its WebGPU terrain, atmosphere, vegetation, water and landscape structures, but replaces the train, cinematic camera, train audio and steam with a player-controlled camera.
 
@@ -15,6 +15,10 @@ Independent experimental adaptation of [The Golden Line](https://github.com/Star
 - R: reset to spawn.
 - H: toggle HUD.
 - Mouse sensitivity slider in the pause menu.
+
+## 0.3.1: world map
+
+M opens a full-screen interactive map and pauses movement. Drag to pan, mouse wheel or +/− to zoom, My position to center, Full route to fit the service stops and player. M or Return resumes; Escape returns to pause menu. Terrain and water are coarse samples of the original deterministic generator; roads, player, car, detached camera and active delivery destination use absolute coordinates. The highlighted route follows the current road corridor, not a pathfinding algorithm. Three projection/zoom tests added; browser interaction still needs playtesting.
 
 ## 0.3.0: first playable transport loop
 
