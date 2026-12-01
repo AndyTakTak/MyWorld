@@ -1,0 +1,157 @@
+import * as THREE from 'three/webgpu';
+import {create as createStructures} from './structures/index.js';
+import {create as createVegetation} from './vegetation/index.js';
+import {create as createWater} from './water/index.js';
+import {createRenderer,createPipeline,pixelRatioFor} from './render/pipeline.js';
+import {createNoiseTextures} from './render/noise-textures.js';
+import {createAtmosphere} from './render/atmosphere.js';
+import {createLighting} from './render/lighting.js';
+import {createTimeOfDay} from './render/timeofday.js';
+import {createOrigin} from './render/origin.js';
+import {createTerrainMaterial,horizonVisibility} from './render/terrain-material.js';
+import {createTerrainChunks} from './render/terrain-chunks.js';
+import {LAYER,g} from './render/globals.js';
+import {createWorld} from './world/world.js';
+import {createStreamer} from './world/streamer.js';
+import {SEED,START_Z,LAYOUT_BEGIN_Z} from './world/config.js';
+import {clamp} from './core/math.js';
+
+const ui=Object.fromEntries(['overlay','status','start','hud','readout','reticle'].map(id=>[id,document.getElementById(id)]));
+const keys=new Set();
+let locked=false, yaw=Math.PI, pitch=-0.03, showHud=true;
+const eye=1.69, walkSpeed=2.1, runSpeed=5.8;
+const world=createWorld(SEED), {track,terrain:land}=world;
+const player={x:track.X(START_Z)+25,z:START_Z,y:0,vy:0,grounded:true,distance:0};
+const minZ=LAYOUT_BEGIN_Z+1200;
+const clock=()=>performance.now();
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function floorAt(x,z,previousY=Infinity){
+  const natural=land.height(x,z,true), d=Math.abs(land.perpendicularD(x,z));
+  const state=land.lineStateAt(z);
+  if(d<2.1 && (state.bridge||state.tunnel) && Math.abs(previousY-track.Y(z))<3) return track.Y(z);
+  if(d<1.6&&!state.bridge&&!state.tunnel) return Math.max(natural,track.Y(z)-0.17);
+  return natural;
+}
+function reset(){
+  player.x=track.X(START_Z)+25;player.z=START_Z;
+  player.y=floorAt(player.x,player.z);player.vy=0;player.grounded=true;player.distance=0;
+  yaw=Math.PI;pitch=-0.03;
+}
+reset();
+function tickPlayer(dt){
+  if(!locked){keys.clear();return;}
+  const f=(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0);
+  const s=(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0);
+  const norm=Math.hypot(f,s)||1;
+  const speed=(keys.has('ShiftLeft')||keys.has('ShiftRight'))?runSpeed:walkSpeed;
+  const dx=(-Math.sin(yaw)*f+Math.cos(yaw)*s)*speed*dt/norm;
+  const dz=(-Math.cos(yaw)*f-Math.sin(yaw)*s)*speed*dt/norm;
+  // Sliding along blocked axes rather than entering deep water or steep cliffs.
+  for(const [a,b] of [[dx,0],[0,dz]]){
+    const x=player.x+a,z=Math.max(minZ,player.z+b);
+    if(Math.abs(x-track.X(z))>1100) continue;
+    const floor=floorAt(x,z,player.y), old=floorAt(player.x,player.z,player.y);
+    const water=land.waterLevelAt(x,z);
+    if(water!==null&&floor<water-0.18) continue;
+    if(floor-old>Math.max(0.18,Math.hypot(a,b)*1.25)) continue;
+    player.distance+=Math.hypot(x-player.x,z-player.z);player.x=x;player.z=z;
+  }
+  const floor=floorAt(player.x,player.z,player.y);
+  if(player.grounded&&keys.has('Space')){player.vy=4.5;player.grounded=false;keys.delete('Space');}
+  player.vy-=9.81*dt;player.y+=player.vy*dt;
+  if(player.y<=floor){player.y=floor;player.vy=0;player.grounded=true;}else player.grounded=false;
+}
+async function boot(){
+  ui.status.textContent='Initializing WebGPU…';
+  const renderer=await createRenderer();
+  const canvas=renderer.domElement;document.body.prepend(canvas);
+  const scene=new THREE.Scene();
+  const camera=new THREE.PerspectiveCamera(67,innerWidth/innerHeight,0.12,14000);
+  camera.rotation.order='YXZ';camera.layers.enable(LAYER.NO_REFLECT);
+  function resize(){renderer.setPixelRatio(pixelRatioFor(innerWidth,innerHeight));renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
+  resize();
+  const textures=createNoiseTextures();
+  const atmosphere=createAtmosphere({renderer,scene,textures});
+  const lighting=createLighting({scene,camera,renderer,atmosphere});
+  const post=createPipeline({renderer,scene,camera});
+  addEventListener('resize',()=>{resize();lighting.cameraChanged();});
+  const tod=createTimeOfDay({start:0.1,speed:0.32});
+  atmosphere.apply(tod.params);lighting.apply(tod.params);
+  const origin=createOrigin(),streamer=createStreamer(world);
+  const terrain=createTerrainChunks({scene,origin,material:createTerrainMaterial({textures,atmosphere}),trackY:track.Y});
+  streamer.onChunk(terrain);
+  const ctx={THREE,renderer,scene,camera,post,world,origin,streamer,atmosphere,lighting,textures,tod,LAYER,g,horizonVisibility,params:new URLSearchParams(location.search)};
+  const mods=[];
+  for(const [label,factory] of [['Buildings and bridges',createStructures],['Trees and fields',createVegetation],['Lakes and rivers',createWater]]){
+    ui.status.textContent='Preparing '+label.toLowerCase()+'…';await sleep(20);
+    const m=await factory(ctx);mods.push(m);
+    if(m.addChunk)streamer.onChunk({add:d=>m.addChunk(d),remove:i=>m.removeChunk(i)});
+    if(m.addSegment)streamer.onSegment({add:(s,w)=>m.addSegment(s,w),remove:s=>m.removeSegment(s)});
+  }
+  const cameraTrue=new THREE.Vector3();
+  const frame={dt:0,time:0,sFront:0,speed:0,originZ:0,camera,cameraTrue,shotId:'walk',interior:false,tunnelFactor:0,trainInTunnel:false,params:tod.params,director:false,jumped:false,cut:0,clearPoles:null,dazzle:0};
+  let focus=Infinity, dirty=true, resetRequested=false;
+  function step(dt, jump=false){
+    tickPlayer(dt);frame.time+=dt;
+    const shifted=origin.update(player.z);
+    if(Math.abs(player.z-focus)>40||jump){focus=player.z;streamer.setFocus(focus);}
+    streamer.apply(jump?12:2);
+    cameraTrue.set(player.x,player.y+eye,player.z);
+    camera.position.set(cameraTrue.x,cameraTrue.y,cameraTrue.z-origin.z);
+    camera.rotation.set(pitch,yaw,0,'YXZ');camera.updateMatrixWorld(true);
+    lighting.cameraChanged();
+    tod.update(dt);if(tod.wantsNewDay){tod.newDay();dirty=true;}
+    atmosphere.apply(tod.params);lighting.apply(tod.params);
+    atmosphere.uniforms.valleyBase.value=track.Y(player.z)-33;
+    const st=land.lineStateAt(player.z);
+    const inTunnel=st.tunnel&&Math.abs(land.perpendicularD(player.x,player.z))<4&&player.y<track.Y(player.z)+3;
+    frame.tunnelFactor=inTunnel?1:0;
+    atmosphere.uniforms.hazeScale.value=inTunnel?0.12:1;
+    renderer.toneMappingExposure=tod.params.exposure*(inTunnel?2.1:1);
+    post.setGlare(inTunnel?0.35:0,0);
+    terrain.follow(player.z,origin.z);
+    Object.assign(frame,{dt,originZ:origin.z,sFront:track.sOfZ(player.z),jumped:jump,params:tod.params});
+    if(jump){frame.cut++;for(const m of mods)m.onJump?.(frame);dirty=true;}
+    for(const m of mods)m.update?.(frame);
+    atmosphere.follow(cameraTrue,camera,canvas.height);
+    atmosphere.update(dt,tod.params,dirty||shifted);dirty=false;
+  }
+  ui.status.textContent='Streaming the countryside…';
+  origin.update(player.z);focus=player.z;streamer.setFocus(focus);
+  const deadline=clock()+40000;
+  while(!streamer.isReady(player.z,600,1300)){
+    streamer.apply(6);
+    if(clock()>deadline)throw Error('World generation timed out');
+    await sleep(16);
+  }
+  step(0,true);
+  ui.status.textContent='Compiling landscape shaders…';
+  await post.scenePass.compileAsync(renderer);
+  for(const m of mods)m.warmup?.(true);
+  const saved=[];
+  scene.traverse(o=>{if(o.isLight)return;saved.push([o,o.visible,o.frustumCulled]);o.visible=true;o.frustumCulled=false;});
+  function render(){lighting.beforeRender();post.render();}
+  async function once(){return new Promise((resolve,reject)=>renderer.setAnimationLoop(()=>{renderer.setAnimationLoop(null);try{render();resolve();}catch(e){reject(e);}}));}
+  await once();
+  for(const [o,v,c] of saved){o.visible=v;o.frustumCulled=c;}
+  for(const m of mods)m.warmup?.(false);
+  atmosphere.refreshEnvironment();
+  await once();await renderer.backend.device.queue.onSubmittedWorkDone();
+  ui.status.textContent='A quiet countryside awaits. No route, no train. Just you and the landscape.';
+  ui.start.disabled=false;
+  ui.start.addEventListener('click',()=>{try{const p=canvas.requestPointerLock();p?.catch?.(e=>{ui.status.textContent='Mouse capture failed: '+e.message;});}catch(e){ui.status.textContent=e.message;}});
+  document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===canvas;keys.clear();ui.overlay.hidden=locked;ui.reticle.hidden=!locked||!showHud;if(!locked){ui.start.textContent='Resume exploring';ui.status.textContent='Paused. Click to continue.';}});
+  document.addEventListener('mousemove',e=>{if(!locked)return;yaw-=e.movementX*0.0022;pitch=clamp(pitch-e.movementY*0.0022,-1.48,1.48);});
+  addEventListener('keydown',e=>{if(!locked)return;if(['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight'].includes(e.code)){keys.add(e.code);e.preventDefault();}if(e.repeat)return;if(e.code==='KeyR'){reset();resetRequested=true;}if(e.code==='KeyT'){tod.set(tod.t<.4?.62:tod.t<.85?1:.1);dirty=true;}if(e.code==='KeyH'){showHud=!showHud;ui.hud.hidden=!showHud;ui.reticle.hidden=!showHud;}});
+  addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());
+  let last=clock(),fps=60,display=0;
+  renderer.setAnimationLoop(()=>{
+    const now=clock(),raw=Math.max(0.001,(now-last)/1000);last=now;
+    fps=fps*.95+(.05/raw);
+    const jump=resetRequested;resetRequested=false;
+    step(Math.min(raw,0.05),jump);render();
+    if(now-display>250){display=now;ui.readout.textContent=Math.round(player.distance)+' m walked | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');}
+  });
+  window.__myworld={player,world,renderer,camera,ready:true};
+}
+boot().catch(e=>{console.error(e);ui.status.textContent='Unable to start: '+e.message+' — use Chrome or Edge with WebGPU enabled.';ui.start.disabled=true;});

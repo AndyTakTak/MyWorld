@@ -1,0 +1,11 @@
+{
+  "name": "myworld",
+  "version": "0.1.0-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "serve": "node scripts/serve.mjs",
+    "check": "node --check walk/main.js && node --check scripts/build.mjs && node --check scripts/serve.mjs"
+  }
+}

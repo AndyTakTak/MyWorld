@@ -1,5 +1,35 @@
 # MyWorld
 
-Eksperymentalna gra eksploracyjna FPS oparta na [The Golden Line](https://github.com/StarKnightt/golden-line) (MIT). Wersja początkowa 0.1.0-preview. Projekt niezależny od repozytorium autora.
+0.1.0-preview • A first-person walk through an endless European countryside.
 
-Kod źródłowy i instrukcja budowania zostaną uzupełnione w kolejnym commicie.
+Independent experimental adaptation of [The Golden Line](https://github.com/StarKnightt/golden-line) by Prasenjit Nayak (MIT). The original repository is not modified. MyWorld retains its WebGPU terrain, atmosphere, vegetation, water and landscape structures, but replaces the train, cinematic camera, train audio and steam with a player-controlled camera.
+
+## Controls
+
+- Click Start and use the mouse to look.
+- WASD: move in any direction.
+- Shift: run.
+- Space: jump.
+- Escape: release mouse and pause movement.
+- T: change time of day.
+- R: reset to spawn.
+- H: toggle HUD.
+
+## Build locally
+
+Requires Git, Node.js 22.12+ and npm, a current Chromium browser with hardware accelerated WebGPU, and internet for the first build.
+
+```sh
+npm run build
+npm run serve
+```
+
+Open http://localhost:4173. The build downloads the pinned upstream snapshot, overlays MyWorld files and produces `dist/index.html`, a self-contained HTML page. You can also try opening that HTML file directly in Chrome/Edge. The GitHub Actions build uploads the same file as an artifact when the build succeeds.
+
+## Architecture and limitations
+
+The original procedural terrain is an endless northward corridor, not an unrestricted infinite 2D world. This preview lets you explore laterally within the generated terrain corridor, and walk back to a safe lower boundary. Original tracks and railway buildings remain as part of the landscape; no locomotive is rendered. Vegetation detail is optimized for the original railway corridor. Terrain following, water/slope limits and jumping are preliminary; building and tree collisions are not implemented. No claim is made that the graphics or FPS match the upstream camera benchmark from a pedestrian viewpoint.
+
+The upstream renderer is retained instead of recreating its visual quality from scratch. Source is pinned in `scripts/build.mjs`, while MyWorld's source is under `walk/`. The build copies the original MIT license; see LICENSE. No runtime requests for textures/models are needed by the built page.
+
+Status: initial prototype, browser/GPU validation still required. 
