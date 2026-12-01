@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {flightStep,FLY_SPEED,BOOST_SPEED} from '../walk/free-camera.js';
+const p={x:0,y:0,z:0};
+const input={forward:1,strafe:0,vertical:0,boost:false};
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8);
+test('forward follows yaw and pitch',()=>{let q=flightStep(p,0,Math.PI/6,input,1);near(q.y,10);near(q.z,-Math.sqrt(300));q=flightStep(p,Math.PI/2,0,input,1);near(q.x,-FLY_SPEED);});
+test('boost is nine times faster',()=>{near(flightStep(p,0,0,{...input,boost:true},1).z,-BOOST_SPEED);near(BOOST_SPEED/FLY_SPEED,9);});
+test('diagonal movement is normalized',()=>{const q=flightStep(p,0,0,{...input,strafe:1,vertical:1},1);near(Math.hypot(q.x,q.y,q.z),FLY_SPEED);});
+test('vertical controls and input immutability',()=>{near(flightStep(p,0,0,{...input,forward:0,vertical:-1},1).y,-FLY_SPEED);assert.deepEqual(p,{x:0,y:0,z:0});});
+test('movement is independent of frame rate',()=>{let q=p;for(let i=0;i<120;i++)q=flightStep(q,0,.2,input,1/120);const a=flightStep(p,0,.2,input,1);near(q.y,a.y);near(q.z,a.z);});

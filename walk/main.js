@@ -17,6 +17,7 @@ import {SEED,START_Z,LAYOUT_BEGIN_Z} from './world/config.js';
 import {clamp} from './core/math.js';
 import {createCarModel} from './car-model.js';
 import {driveStep} from './vehicle-physics.js';
+import {flightStep,FLY_SPEED,BOOST_SPEED} from './free-camera.js';
 
 const ui=Object.fromEntries(['overlay','status','start','hud','readout','reticle'].map(id=>[id,document.getElementById(id)]));
 const keys=new Set();
@@ -36,6 +37,8 @@ const player={x:track.X(START_Z)+25,z:START_Z,y:0,vy:0,grounded:true,distance:0}
 const minZ=LAYOUT_BEGIN_Z+1200;
 const car={x:0,y:0,z:0,heading:Math.PI,speed:0,steer:0,wheelAngle:0};
 let driving=false,chase=true,notice='',noticeUntil=0;
+let flying=false, previousLook=null;
+const fly={x:0,y:0,z:0};
 function tell(message){notice=message;noticeUntil=clock()+2200;}
 function driveGround(x,z,previousY){
   if(z<minZ||Math.abs(x-track.X(z))>1098)return NaN;
@@ -145,17 +148,56 @@ async function boot(){
   const cameraTrue=new THREE.Vector3();
   const frame={dt:0,time:0,sFront:0,speed:0,originZ:0,camera,cameraTrue,shotId:'walk',interior:false,tunnelFactor:0,trainInTunnel:false,params:tod.params,director:false,jumped:false,cut:0,clearPoles:null,dazzle:0};
   let focus=Infinity, dirty=true, resetRequested=false;
+  function toggleFlight(){
+    if(!flying){
+      previousLook={yaw,pitch,targetYaw,targetPitch};
+      fly.x=cameraTrue.x;fly.y=cameraTrue.y;fly.z=cameraTrue.z;
+      // Preserve the actual camera direction, including third-person view.
+      const euler=new THREE.Euler().setFromQuaternion(camera.quaternion,'YXZ');
+      yaw=targetYaw=wrapAngle(euler.y);pitch=targetPitch=clamp(euler.x,-lookLimit,lookLimit);
+      if(driving)car.speed=car.steer=0;
+      flying=true;tell('Free camera: WASD, Space/Ctrl, Shift boost, F return');
+    }else{
+      flying=false;
+      ({yaw,pitch,targetYaw,targetPitch}=previousLook);
+      previousLook=null;
+      resetRequested=true;
+      tell(driving?'Back in the car':'Back on foot');
+    }
+    keys.clear();
+  }
+  function tickFlight(dt){
+    if(!locked)return;
+    const boost=keys.has('ShiftLeft')||keys.has('ShiftRight');
+    const next=flightStep(fly,yaw,pitch,{
+      forward:Number(keys.has('KeyW'))-Number(keys.has('KeyS')),
+      strafe:Number(keys.has('KeyD'))-Number(keys.has('KeyA')),
+      vertical:Number(keys.has('Space'))-Number(keys.has('ControlLeft')||keys.has('ControlRight')),
+      boost
+    },dt);
+    next.z=Math.max(minZ,next.z);
+    const center=track.X(next.z);
+    next.x=clamp(next.x,center-2200,center+2200);
+    const ground=land.height(next.x,next.z,true);
+    next.y=clamp(next.y,ground+.45,ground+1800);
+    Object.assign(fly,next);
+  }
   function step(dt, jump=false){
     // Real elapsed time, with small physics substeps: speed does not change with view-dependent GPU load.
     updateLook(dt);
     const steps=Math.max(1,Math.ceil(dt/(1/120)));
-    for(let i=0;i<steps;i++){if(driving)tickCar(dt/steps);else tickPlayer(dt/steps);}
+    for(let i=0;i<steps;i++){if(flying)tickFlight(dt/steps);else if(driving)tickCar(dt/steps);else tickPlayer(dt/steps);}
     frame.time+=dt;
-    const shifted=origin.update(player.z);
-    if(Math.abs(player.z-focus)>40||jump){focus=player.z;streamer.setFocus(focus);}
-    streamer.apply(jump?12:2);
-    carModel.update(car,origin.z,driving&&!chase);
-    if(driving&&chase){
+    const viewZ=flying?fly.z:player.z;
+    const shifted=origin.update(viewZ);
+    if(Math.abs(viewZ-focus)>40||jump){focus=viewZ;streamer.setFocus(focus);}
+    streamer.apply(jump?12:flying?5:2);
+    carModel.update(car,origin.z,driving&&!chase&&!flying);
+    if(flying){
+      cameraTrue.set(fly.x,fly.y,fly.z);
+      camera.position.set(fly.x,fly.y,fly.z-origin.z);
+      camera.rotation.set(pitch,yaw,0,'YXZ');
+    }else if(driving&&chase){
       const distance=6.4, tilt=clamp(-pitch+.30,.12,1.18);
       const horizontal=distance*Math.cos(tilt);
       const x=car.x+Math.sin(yaw)*horizontal,z=car.z+Math.cos(yaw)*horizontal;
@@ -175,15 +217,15 @@ async function boot(){
     lighting.cameraChanged();
     tod.update(dt);if(tod.wantsNewDay){tod.newDay();dirty=true;}
     atmosphere.apply(tod.params);lighting.apply(tod.params);
-    atmosphere.uniforms.valleyBase.value=track.Y(player.z)-33;
-    const st=land.lineStateAt(player.z);
-    const inTunnel=st.tunnel&&Math.abs(land.perpendicularD(player.x,player.z))<4&&player.y<track.Y(player.z)+3;
+    atmosphere.uniforms.valleyBase.value=track.Y(viewZ)-33;
+    const st=land.lineStateAt(cameraTrue.z);
+    const inTunnel=st.tunnel&&Math.abs(land.perpendicularD(cameraTrue.x,cameraTrue.z))<4&&cameraTrue.y<track.Y(cameraTrue.z)+3;
     frame.tunnelFactor=inTunnel?1:0;
     atmosphere.uniforms.hazeScale.value=inTunnel?0.12:1;
     renderer.toneMappingExposure=tod.params.exposure*(inTunnel?2.1:1);
     post.setGlare(inTunnel?0.35:0,0);
-    terrain.follow(player.z,origin.z);
-    Object.assign(frame,{dt,originZ:origin.z,sFront:track.sOfZ(player.z),jumped:jump,params:tod.params});
+    terrain.follow(viewZ,origin.z);
+    Object.assign(frame,{dt,originZ:origin.z,sFront:track.sOfZ(viewZ),jumped:jump,params:tod.params});
     if(jump){frame.cut++;for(const m of mods)m.onJump?.(frame);dirty=true;}
     for(const m of mods)m.update?.(frame);
     atmosphere.follow(cameraTrue,camera,canvas.height);
@@ -228,7 +270,7 @@ async function boot(){
     targetYaw=wrapAngle(targetYaw-dx*sensitivity);
     targetPitch=clamp(targetPitch-dy*sensitivity,-lookLimit,lookLimit);
   });
-  addEventListener('keydown',e=>{if(!locked)return;if(['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight'].includes(e.code)){keys.add(e.code);e.preventDefault();}if(e.repeat)return;if(e.code==='KeyE'){toggleCar();}if(e.code==='KeyC'&&driving){chase=!chase;targetYaw=yaw=car.heading;targetPitch=pitch=-.12;}if(e.code==='KeyR'){reset();resetCar();resetRequested=true;}if(e.code==='KeyT'){tod.set(tod.t<.4?.62:tod.t<.85?1:.1);dirty=true;}if(e.code==='KeyH'){showHud=!showHud;ui.hud.hidden=!showHud;ui.reticle.hidden=!showHud;}});
+  addEventListener('keydown',e=>{if(!locked)return;if(['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','ControlLeft','ControlRight'].includes(e.code)){keys.add(e.code);e.preventDefault();}if(e.repeat)return;if(e.code==='KeyF'){toggleFlight();}if(e.code==='KeyE'&&!flying){toggleCar();}if(e.code==='KeyC'&&driving&&!flying){chase=!chase;targetYaw=yaw=car.heading;targetPitch=pitch=-.12;}if(e.code==='KeyR'){flying=false;previousLook=null;reset();resetCar();resetRequested=true;}if(e.code==='KeyT'){tod.set(tod.t<.4?.62:tod.t<.85?1:.1);dirty=true;}if(e.code==='KeyH'){showHud=!showHud;ui.hud.hidden=!showHud;ui.reticle.hidden=!showHud;}});
   addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());
   let last=clock(),fps=60,display=0;
   renderer.setAnimationLoop(()=>{
@@ -236,8 +278,8 @@ async function boot(){
     fps=fps*.95+(.05/raw);
     const jump=resetRequested;resetRequested=false;
     step(Math.min(raw,0.25),jump);render();
-    if(now-display>250){display=now;ui.readout.textContent=(driving?Math.round(Math.abs(car.speed)*3.6)+' km/h'+(car.speed<-.1?' · R':'')+' | E exit · C camera':Math.round(player.distance)+' m explored | '+(Math.hypot(player.x-car.x,player.z-car.z)<4.5?'E enter car':'On foot'))+' | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');document.getElementById('notice').textContent=clock()<noticeUntil?notice:'';}
+    if(now-display>250){display=now;ui.readout.textContent=(flying?'FREE CAMERA | '+Math.round((keys.has('ShiftLeft')||keys.has('ShiftRight')?BOOST_SPEED:FLY_SPEED)*3.6)+' km/h max | '+Math.round(fly.y-land.height(fly.x,fly.z,true))+' m AGL | F return':driving?Math.round(Math.abs(car.speed)*3.6)+' km/h'+(car.speed<-.1?' · R':'')+' | E exit · C camera':Math.round(player.distance)+' m explored | '+(Math.hypot(player.x-car.x,player.z-car.z)<4.5?'E enter car':'On foot'))+' | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');document.getElementById('notice').textContent=clock()<noticeUntil?notice:'';}
   });
-  window.__myworld={player,car,world,renderer,camera,get driving(){return driving;},ready:true};
+  window.__myworld={player,car,world,renderer,camera,get driving(){return driving;},get flying(){return flying;},fly,ready:true};
 }
 boot().catch(e=>{console.error(e);ui.status.textContent='Unable to start: '+e.message+' — use Chrome or Edge with WebGPU enabled.';ui.start.disabled=true;});

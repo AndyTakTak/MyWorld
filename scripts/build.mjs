@@ -18,7 +18,7 @@ catch { git(['fetch','--depth=1','origin',sha]); }
 git(['checkout','--detach','--force',sha]);
 const actual = execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8'}).trim();
 if(actual!==sha) throw Error('Unexpected upstream commit');
-for(const name of ['main.js','car-model.js','vehicle-physics.js'])fs.copyFileSync(path.join(root,'walk',name),path.join(source,'src',name));
+for(const name of ['main.js','car-model.js','vehicle-physics.js','free-camera.js'])fs.copyFileSync(path.join(root,'walk',name),path.join(source,'src',name));
 fs.copyFileSync(path.join(root,'walk','index.html'),path.join(source,'src','index.html'));
 // Disable train-emitted tunnel lighting, retaining the original architecture.
 const structures=path.join(source,'src','structures','index.js');
