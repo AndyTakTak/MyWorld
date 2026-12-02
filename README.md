@@ -1,8 +1,8 @@
 # Drogi Pogranicza / MyWorld
 
-0.4.1-preview • A small transport game set in a fictional Eastern European countryside, 1989.
+0.4.2-preview • A small transport game set in a fictional Eastern European countryside, 1989.
 
-Independent experimental adaptation of [The Golden Line](https://github.com/StarKnightt/golden-line) by Prasenjit Nayak (MIT). The original repository is not modified. MyWorld retains the original WebGPU atmosphere and train model, with a new 2D world generator and player-controlled camera.
+Independent experimental adaptation of [The Golden Line](https://github.com/StarKnightt/golden-line) by Prasenjit Nayak (MIT). The original repository is not modified. MyWorld restores the original Golden Line terrain, structures, vegetation, water, sky, railway, train and effects. Roads and gameplay are overlays, not a replacement landscape.
 
 ## Controls
 
@@ -16,7 +16,11 @@ Independent experimental adaptation of [The Golden Line](https://github.com/Star
 - H: toggle HUD.
 - Mouse sensitivity slider in the pause menu.
 
-## 0.4.1: polish and consistency
+## 0.4.2: original landscape restored
+
+User correction: the 0.4.x replacement models lost the original look. Restore the pinned Golden Line generator, original terrain renderer, trees, grass, towns, bridges, water, railway, train and steam/bird effects. No changes to upstream source. Two parallel meandering roads on the sun side of the railway and connecting roads every 600 m use the original terrain height. Only tree scale/grass density directly in the road strip is suppressed in streamed data. Decks rise above water and uneven ground; road grading and structures are preliminary. The improved 0.4.1 car physics, map, walking, flight and economy are retained. The original north/south corridor bounds are restored; a true unlimited 2D extension of the original engine is not implemented. Version-3 saves required. Old 0.4.1 code is recoverable via Git history. CPU tests and bundling do not confirm visual GPU quality.
+
+## 0.4.1: polish and consistency (superseded landscape)
 
 Keeps the 0.4.0 world and road coordinates and version-2 save format. Adds textured terrain and asphalt, consistent normals at tile seams, more clustered trees, shrubs and nearby grass, smoother road mesh sampling and crossing decks. Railway crossings have animated barriers, flashing warning lamps, a shared periodic train schedule, map markers and entry blocking while closed. Cars already on the crossing can leave; full vehicle/train impact physics are not simulated. Revised force model uses vehicle mass, gear ratios, torque curve, aerodynamic drag, rolling resistance and grip. Four terrain contact samples feed wheel offsets, pitch and roll springs. First-person cabin retains pillars and roof; windows are hidden in that mode for visibility. Added rail, road and vehicle tests. Graphics and physics remain approximations, not full Golden Line visual parity or a rigid-body simulator. Actual GPU playtest still required.
 
@@ -61,7 +65,7 @@ Open http://localhost:4173. The build downloads the pinned upstream snapshot, ov
 
 ## Architecture and limitations
 
-As of 0.4.0 the generator is independent of the rail corridor; tiles stream around the viewpoint on both axes. Original cinematic terrain/towns/bridges are not ported into the new generator. Z floating origin remains; very distant X coordinates may lose rendering precision. Road crossings, bridges, town growth and detailed traffic remain future work. Terrain following, water/slope limits and jumping are preliminary; building and tree collisions are not implemented. No claim is made that the graphics or FPS match the upstream camera benchmark from a pedestrian viewpoint.
+As of 0.4.2 the original corridor generator is restored to preserve the visuals. Two-dimensional expansion of the original scenery remains future work; no generic replacement trees or terrain are rendered. Road network is a preliminary pair of connected lanes, not yet a full region-wide road hierarchy. Terrain following, water/slope limits and jumping are preliminary; building and tree collisions are not implemented. No claim is made that the graphics or FPS match the upstream camera benchmark from a pedestrian viewpoint.
 
 The upstream renderer is retained instead of recreating its visual quality from scratch. Source is pinned in `scripts/build.mjs`, while MyWorld's source is under `walk/`. The build copies the original MIT license; see LICENSE. No runtime requests for textures/models are needed by the built page.
 

@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRoadNetwork,ROAD_HALF} from '../walk/road-network.js';
+const world={track:{X:z=>Math.sin(z/100)*10},terrain:{height:(x,z)=>2+Math.sin(z/80),waterLevelAt:(x,z)=>z>20&&z<40?5:null}};
+const r=createRoadNetwork(world);
+test('road lanes are separate from rail and each other',()=>{for(const z of [-500,0,100,1000]){assert.ok(r.roadX(0,z)-world.track.X(z)>30);assert.ok(r.roadX(1,z)-r.roadX(0,z)>40);assert.ok(r.onRoad(r.roadX(0,z),z));}});
+test('branches connect both road lanes',()=>{const z=r.branchZ(0),a=r.roadX(0,z),b=r.roadX(1,z);assert.ok(r.onRoad((a+b)/2,z));assert.equal(r.branchY(0,a),r.laneY(0,z));assert.equal(r.branchY(0,b),r.laneY(1,z));});
+test('road deck clears water',()=>{assert.ok(r.laneY(0,30)>5);});
+test('terrain unchanged away from road',()=>{assert.equal(r.surface(-70,40),world.terrain.height(-70,40));});
+test('only roadside trees and plants removed',()=>{const d={z0:0,trees:{data:new Float32Array([r.roadX(0,0),0,0,1,0,0,0,0,-70,0,0,1,0,0,0,0])}};r.clearPlants(d);assert.ok(d.trees.data[3]<.01);assert.equal(d.trees.data[11],1);});
