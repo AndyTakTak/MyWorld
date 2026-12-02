@@ -1,11 +1,11 @@
 {
   "name": "myworld",
-  "version": "0.3.1-preview",
+  "version": "0.4.0-preview",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "serve": "node scripts/serve.mjs",
-    "check": "node --check walk/main.js && node --check scripts/build.mjs && node --check scripts/serve.mjs && node --check walk/car-model.js && node --test tests/vehicle.test.js tests/free-camera.test.js && node --check walk/road.js && node --test tests/economy.test.js && node --test tests/world-map.test.js"
+    "check": "node --check walk/main.js && node --check walk/world-render.js && node --check walk/car-model.js && node --check scripts/build.mjs && node --test tests/*.test.js"
   }
 }

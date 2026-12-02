@@ -18,21 +18,9 @@ catch { git(['fetch','--depth=1','origin',sha]); }
 git(['checkout','--detach','--force',sha]);
 const actual = execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8'}).trim();
 if(actual!==sha) throw Error('Unexpected upstream commit');
-for(const name of ['main.js','car-model.js','vehicle-physics.js','free-camera.js','economy.js','road.js','world-map.js'])fs.copyFileSync(path.join(root,'walk',name),path.join(source,'src',name));
+for(const name of ['main.js','car-model.js','vehicle-physics.js','free-camera.js','economy.js','road.js','world-map.js','world2d.js','world-render.js'])fs.copyFileSync(path.join(root,'walk',name),path.join(source,'src',name));
 fs.copyFileSync(path.join(root,'walk','index.html'),path.join(source,'src','index.html'));
-// Disable train-emitted tunnel lighting, retaining the original architecture.
-const structures=path.join(source,'src','structures','index.js');
-let code=fs.readFileSync(structures,'utf8');
-const start=code.indexOf('    const { consist } = ctx;');
-const end=code.indexOf('    u.head.value.set(head.x, head.y, head.z - frame.originZ);',start);
-if(start<0||end<0) throw Error('Upstream tunnel patch not found');
-const tail='    u.head.value.set(head.x, head.y, head.z - frame.originZ);';
-code=code.slice(0,start)+'    u.engine.value = 0;\n    u.cab.value.set(0, -10000, 0);\n    u.head.value.set(0, -10000, 0);'+code.slice(end+tail.length);
-// The road occupies the old railway formation. Retain the bridge and tunnel shells, not the rails.
-const trackway='  const trackway = createTrackway(shared);';
-if(!code.includes(trackway))throw Error('Trackway patch not found');
-code=code.replace(trackway,'  const trackway = { update(){}, *add(){}, remove(){}, warmup(){} };');
-fs.writeFileSync(structures,code);
+// Original train source is retained; the new 2D world renders its own independent railway.
 execFileSync(npm,['install','--no-audit','--no-fund'],{cwd:source,stdio:'inherit',shell:process.platform==='win32'});
 execFileSync(npm,['run','build'],{cwd:source,stdio:'inherit',shell:process.platform==='win32'});
 const out=path.join(root,'dist');fs.mkdirSync(out,{recursive:true});

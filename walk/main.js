@@ -1,7 +1,4 @@
 import * as THREE from 'three/webgpu';
-import {create as createStructures} from './structures/index.js';
-import {create as createVegetation} from './vegetation/index.js';
-import {create as createWater} from './water/index.js';
 import {createRenderer,createPipeline,pixelRatioFor} from './render/pipeline.js';
 import {createNoiseTextures} from './render/noise-textures.js';
 import {createAtmosphere} from './render/atmosphere.js';
@@ -9,17 +6,18 @@ import {createLighting} from './render/lighting.js';
 import {createTimeOfDay} from './render/timeofday.js';
 import {createOrigin} from './render/origin.js';
 import {createTerrainMaterial,horizonVisibility} from './render/terrain-material.js';
-import {createTerrainChunks} from './render/terrain-chunks.js';
 import {LAYER,g} from './render/globals.js';
-import {createWorld} from './world/world.js';
-import {createStreamer} from './world/streamer.js';
-import {SEED,START_Z,LAYOUT_BEGIN_Z} from './world/config.js';
+import {SEED} from './world/config.js';
+import {createWorld2D,ROAD_HALF,RAIL_X} from './world2d.js';
+import {createWorldRender} from './world-render.js';
+import {createConsist} from './train/consist.js';
+import {create as createTrain} from './train/index.js';
 import {clamp} from './core/math.js';
 import {createCarModel} from './car-model.js';
 import {driveStep} from './vehicle-physics.js';
 import {flightStep,FLY_SPEED,BOOST_SPEED} from './free-camera.js';
 import {newEconomy,consume,service,validEconomy} from './economy.js';
-import {createRoad,createServiceModel,roadY,ROAD_HALF} from './road.js';
+import {createServiceModel} from './road.js';
 import {createWorldMap} from './world-map.js';
 
 const ui=Object.fromEntries(['overlay','status','start','hud','readout','reticle'].map(id=>[id,document.getElementById(id)]));
@@ -35,19 +33,12 @@ function updateLook(dt){
   pitch=clamp(pitch+(targetPitch-pitch)*k,-lookLimit,lookLimit);
 }
 const eye=1.69, walkSpeed=2.1, runSpeed=5.8;
-const world=createWorld(SEED), {track,terrain:land}=world;
-const player={x:track.X(START_Z)+25,z:START_Z,y:0,vy:0,grounded:true,distance:0};
-const minZ=LAYOUT_BEGIN_Z+1200;
+const world=createWorld2D(SEED), {track,terrain:land}=world;
+const player={x:0,z:0,y:0,vy:0,grounded:true,distance:0};
+const minZ=-1e9;
 const economy=newEconomy();
-function makeSite(name,z){
-  // Deterministically choose a safe, non-bridge/non-tunnel section.
-  for(let i=0;i<60;i++,z+=15){
-    const st=land.lineStateAt(z), x=track.X(z)+5.5;
-    if(!st.bridge&&!st.tunnel&&land.waterLevelAt(x,z)===null&&Math.abs(land.height(x,z,true)-roadY(track,z))<3)return {name,z,x,y:land.height(x,z,true)};
-  }
-  return {name,z,x:track.X(z)+5.5,y:land.height(track.X(z)+5.5,z,true)};
-}
-const sites=[makeSite('Brzeziny',START_Z),makeSite('Kamienica',START_Z+1200)];
+function makeSite(name,z){const x=world.roadX(0,z)+12;return {name,z,x,y:world.surface(x,z)};}
+const sites=[makeSite('Brzeziny',8),makeSite('Kamienica',1024)];
 const nearSite=()=>sites.findIndex(s=>Math.hypot(player.x-s.x,player.z-s.z)<20);
 function interact(action){
   if(flying)return;
@@ -57,12 +48,12 @@ function interact(action){
   if(Math.hypot(car.x-sites[n].x,car.z-sites[n].z)>25){tell('Podjedź samochodem do punktu obsługi');return;}
   tell(service(economy,n,action));
 }
-const saveKey='myworld-borderroads-v1';
-function snapshot(){return {version:1,seed:SEED,player:{...player},car:{...car,speed:0},economy:{...economy},driving,yaw,pitch};}
+const saveKey='myworld-borderroads-v2';
+function snapshot(){return {version:2,seed:SEED,player:{...player},car:{...car,speed:0},economy:{...economy},driving,yaw,pitch};}
 function applySave(s){
-  if(!s||s.version!==1||s.seed!==SEED||!validEconomy(s.economy))throw Error('Nieprawidłowy zapis świata');
+  if(!s||s.version!==2||s.seed!==SEED||!validEconomy(s.economy))throw Error('Nieprawidłowy zapis świata');
   for(const [obj,fields] of [[s.player,['x','y','z','distance']],[s.car,['x','y','z','heading','steer','wheelAngle']]]){
-    if(!obj||!fields.every(k=>Number.isFinite(obj[k]))||obj.z<minZ||obj.z>1e8||Math.abs(obj.x-track.X(obj.z))>1100)throw Error('Nieprawidłowa pozycja');
+    if(!obj||!fields.every(k=>Number.isFinite(obj[k]))||Math.abs(obj.z)>1e8||Math.abs(obj.x)>1e8)throw Error('Nieprawidłowa pozycja');
   }
   Object.assign(player,s.player,{vy:0,grounded:true});Object.assign(car,s.car,{speed:0,steer:0});
   Object.assign(economy,s.economy);driving=s.driving===true;chase=true;flying=false;previousLook=null;
@@ -78,16 +69,16 @@ let flying=false, previousLook=null;
 const fly={x:0,y:0,z:0};
 function tell(message){notice=message;noticeUntil=clock()+2200;}
 function driveGround(x,z,previousY){
-  if(z<minZ||Math.abs(x-track.X(z))>1098)return NaN;
+  if(world.blocked(x,z,1.05))return NaN;
   const y=floorAt(x,z,previousY);
   const water=land.waterLevelAt(x,z);
-  if(water!==null&&y<water-.10&&!(land.lineStateAt(z).bridge&&Math.abs(land.perpendicularD(x,z))<ROAD_HALF))return NaN;
+  if(water!==null&&y<water-.10)return NaN;
   return y;
 }
 function resetCar(){
   driving=false;chase=true;
-  car.z=sites[0].z+3;car.x=track.X(car.z)+1.4;
-  car.y=floorAt(car.x,car.z);car.heading=Math.PI;car.speed=car.steer=car.wheelAngle=0;
+  car.z=sites[0].z+3;car.x=world.roadX(0,car.z)+1.4;
+  car.y=floorAt(car.x,car.z);car.heading=Math.PI;car.speed=car.steer=car.wheelAngle=car.yawRate=car.pitch=car.roll=0;
 }
 function toggleCar(){
   if(driving){
@@ -111,22 +102,16 @@ function tickCar(dt){
   if(!locked)return;
   const dx=car.x,dz=car.z;
   if(economy.fuel<=0||economy.wear>=100){car.speed=0;return;}
-  const delta=driveStep(car,{forward:keys.has('KeyW'),reverse:keys.has('KeyS'),steer:Number(keys.has('KeyA'))-Number(keys.has('KeyD')),brake:keys.has('Space')},dt,driveGround);
+  const delta=driveStep(car,{forward:keys.has('KeyW'),reverse:keys.has('KeyS'),steer:Number(keys.has('KeyA'))-Number(keys.has('KeyD')),brake:keys.has('Space'),grip:world.onRoad(car.x,car.z)?.95:.48},dt,driveGround);
   yaw=wrapAngle(yaw+delta);targetYaw=wrapAngle(targetYaw+delta);
   player.x=car.x;player.y=car.y;player.z=car.z;
-  const metres=Math.hypot(car.x-dx,car.z-dz);player.distance+=metres;consume(economy,metres,Math.abs(land.perpendicularD(car.x,car.z))>ROAD_HALF);
+  const metres=Math.hypot(car.x-dx,car.z-dz);player.distance+=metres;consume(economy,metres,!world.onRoad(car.x,car.z));
 }
 const clock=()=>performance.now();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function floorAt(x,z,previousY=Infinity){
-  const natural=land.height(x,z,true), d=Math.abs(land.perpendicularD(x,z));
-  const state=land.lineStateAt(z);
-  if(d<ROAD_HALF && (state.bridge||state.tunnel) && Math.abs(previousY-track.Y(z))<3) return roadY(track,z);
-  if(d<ROAD_HALF&&!state.bridge&&!state.tunnel) return roadY(track,z);
-  return natural;
-}
+function floorAt(x,z){return world.surface(x,z)+(world.onRoad(x,z)?.11:0);}
 function reset(){
-  player.z=sites[0].z;player.x=track.X(player.z)-1.4;
+  player.z=sites[0].z;player.x=world.roadX(0,player.z)-1.4;
   player.y=floorAt(player.x,player.z);player.vy=0;player.grounded=true;player.distance=0;
   yaw=targetYaw=Math.PI;pitch=targetPitch=-0.03;
 }
@@ -141,12 +126,12 @@ function tickPlayer(dt){
   const dz=(-Math.cos(yaw)*f-Math.sin(yaw)*s)*speed*dt/norm;
   // Sliding along blocked axes rather than entering deep water or steep cliffs.
   for(const [a,b] of [[dx,0],[0,dz]]){
-    const x=player.x+a,z=Math.max(minZ,player.z+b);
-    if(Math.abs(x-track.X(z))>1100) continue;
+    const x=player.x+a,z=player.z+b;
+    if(world.blocked(x,z,.3))continue;
     if(Math.hypot(x-car.x,z-car.z)<1.15 && Math.hypot(x-car.x,z-car.z)<Math.hypot(player.x-car.x,player.z-car.z))continue;
     const floor=floorAt(x,z,player.y), old=floorAt(player.x,player.z,player.y);
     const water=land.waterLevelAt(x,z);
-    if(water!==null&&floor<water-0.18&&!(land.lineStateAt(z).bridge&&Math.abs(land.perpendicularD(x,z))<ROAD_HALF)) continue;
+    if(water!==null&&floor<water-0.18) continue;
     if(floor-old>Math.max(0.18,Math.hypot(a,b)*1.25)) continue;
     player.distance+=Math.hypot(x-player.x,z-player.z);player.x=x;player.z=z;
   }
@@ -172,19 +157,14 @@ async function boot(){
   addEventListener('resize',()=>{resize();lighting.cameraChanged();});
   const tod=createTimeOfDay({start:0.1,speed:0.32});
   atmosphere.apply(tod.params);lighting.apply(tod.params);
-  const origin=createOrigin(),streamer=createStreamer(world);
-  const terrain=createTerrainChunks({scene,origin,material:createTerrainMaterial({textures,atmosphere}),trackY:track.Y});
-  streamer.onChunk(terrain);
-  streamer.onChunk(createRoad(scene,origin,track));
+  const origin=createOrigin();
+  const tiles=createWorldRender({scene,world,origin});
   const serviceModels=sites.map(site=>{const m=createServiceModel(site);scene.add(m);return m;});
-  const ctx={THREE,renderer,scene,camera,post,world,origin,streamer,atmosphere,lighting,textures,tod,LAYER,g,horizonVisibility,params:new URLSearchParams(location.search)};
-  const mods=[];
-  for(const [label,factory] of [['Buildings and bridges',createStructures],['Trees and fields',createVegetation],['Lakes and rivers',createWater]]){
-    ui.status.textContent='Preparing '+label.toLowerCase()+'…';await sleep(20);
-    const m=await factory(ctx);mods.push(m);
-    if(m.addChunk)streamer.onChunk({add:d=>m.addChunk(d),remove:i=>m.removeChunk(i)});
-    if(m.addSegment)streamer.onSegment({add:(s,w)=>m.addSegment(s,w),remove:s=>m.removeSegment(s)});
-  }
+  const consist=createConsist(track);
+  const ctx={THREE,renderer,scene,camera,post,world,consist,origin,atmosphere,lighting,textures,tod,LAYER,g,horizonVisibility,params:new URLSearchParams(location.search)};
+  ui.status.textContent='Przygotowanie oryginalnego pociągu…';
+  const train=await createTrain(ctx);
+  let trainTime=0,trainS=-200;
   const cameraTrue=new THREE.Vector3();
   const frame={dt:0,time:0,sFront:0,speed:0,originZ:0,camera,cameraTrue,shotId:'walk',interior:false,tunnelFactor:0,trainInTunnel:false,params:tod.params,director:false,jumped:false,cut:0,clearPoles:null,dazzle:0};
   let focus=Infinity, dirty=true, resetRequested=false;
@@ -215,9 +195,6 @@ async function boot(){
       vertical:Number(keys.has('Space'))-Number(keys.has('ControlLeft')||keys.has('ControlRight')),
       boost
     },dt);
-    next.z=Math.max(minZ,next.z);
-    const center=track.X(next.z);
-    next.x=clamp(next.x,center-2200,center+2200);
     const ground=land.height(next.x,next.z,true);
     next.y=clamp(next.y,ground+.45,ground+1800);
     Object.assign(fly,next);
@@ -229,11 +206,16 @@ async function boot(){
     for(let i=0;i<steps;i++){if(flying)tickFlight(dt/steps);else if(driving)tickCar(dt/steps);else tickPlayer(dt/steps);}
     frame.time+=dt;
     const viewZ=flying?fly.z:player.z;
+    const viewX=flying?fly.x:player.x;
     const shifted=origin.update(viewZ);
-    if(Math.abs(viewZ-focus)>40||jump){focus=viewZ;streamer.setFocus(focus);}
-    streamer.apply(jump?12:flying?5:2);
+    tiles.focus(viewX,viewZ,jump);tiles.apply(jump?12:flying?3:1);
+    // Periodic logical northbound services; render the nearest one using the original locomotive.
+    trainTime+=dt;
+    const phase=-200+trainTime*14;
+    trainS=phase+Math.round((viewZ-phase)/3200)*3200;
+    consist.update(trainS,trainTime,14);
     carModel.update(car,origin.z,driving&&!chase&&!flying);
-    serviceModels.forEach((m,i)=>{const s=sites[i];m.position.set(s.x,s.y,s.z-origin.z);m.visible=Math.abs(s.z-viewZ)<3000;});
+    serviceModels.forEach((m,i)=>{const s=sites[i];m.position.set(s.x,s.y,s.z-origin.z);m.visible=Math.hypot(s.x-viewX,s.z-viewZ)<3000;});
     if(flying){
       cameraTrue.set(fly.x,fly.y,fly.z);
       camera.position.set(fly.x,fly.y,fly.z-origin.z);
@@ -258,42 +240,33 @@ async function boot(){
     lighting.cameraChanged();
     tod.update(dt);if(tod.wantsNewDay){tod.newDay();dirty=true;}
     atmosphere.apply(tod.params);lighting.apply(tod.params);
-    atmosphere.uniforms.valleyBase.value=track.Y(viewZ)-33;
-    const st=land.lineStateAt(cameraTrue.z);
-    const inTunnel=st.tunnel&&Math.abs(land.perpendicularD(cameraTrue.x,cameraTrue.z))<4&&cameraTrue.y<track.Y(cameraTrue.z)+3;
-    frame.tunnelFactor=inTunnel?1:0;
-    atmosphere.uniforms.hazeScale.value=inTunnel?0.12:1;
-    renderer.toneMappingExposure=tod.params.exposure*(inTunnel?2.1:1);
-    post.setGlare(inTunnel?0.35:0,0);
-    terrain.follow(viewZ,origin.z);
-    Object.assign(frame,{dt,originZ:origin.z,sFront:track.sOfZ(viewZ),jumped:jump,params:tod.params});
-    if(jump){frame.cut++;for(const m of mods)m.onJump?.(frame);dirty=true;}
-    for(const m of mods)m.update?.(frame);
+    atmosphere.uniforms.valleyBase.value=0;
+    frame.tunnelFactor=0;
+    atmosphere.uniforms.hazeScale.value=1;
+    renderer.toneMappingExposure=tod.params.exposure;post.setGlare(0,0);
+    Object.assign(frame,{dt,time:trainTime,originZ:origin.z,sFront:trainS,speed:14,jumped:jump,params:tod.params});
+    train.update(frame);
+    if(jump){frame.cut++;dirty=true;}
     atmosphere.follow(cameraTrue,camera,canvas.height);
     atmosphere.update(dt,tod.params,dirty||shifted);dirty=false;
   }
-  ui.status.textContent='Streaming the countryside…';
-  origin.update(player.z);focus=player.z;streamer.setFocus(focus);
-  const deadline=clock()+40000;
-  while(!streamer.isReady(player.z,600,1300)){
-    streamer.apply(6);
-    if(clock()>deadline)throw Error('World generation timed out');
-    await sleep(16);
-  }
+  ui.status.textContent='Generowanie terenu we wszystkich kierunkach…';
+  origin.update(player.z);tiles.focus(player.x,player.z,true);
+  while(tiles.pending){tiles.apply(4);await sleep(12);}
   step(0,true);
   ui.status.textContent='Compiling landscape shaders…';
   await post.scenePass.compileAsync(renderer);
-  for(const m of mods)m.warmup?.(true);
+
   const saved=[];
   scene.traverse(o=>{if(o.isLight)return;saved.push([o,o.visible,o.frustumCulled]);o.visible=true;o.frustumCulled=false;});
   function render(){lighting.beforeRender();post.render();}
   async function once(){return new Promise((resolve,reject)=>renderer.setAnimationLoop(()=>{renderer.setAnimationLoop(null);try{render();resolve();}catch(e){reject(e);}}));}
   await once();
   for(const [o,v,c] of saved){o.visible=v;o.frustumCulled=c;}
-  for(const m of mods)m.warmup?.(false);
+
   atmosphere.refreshEnvironment();
   await once();await renderer.backend.device.queue.onSubmittedWorkDone();
-  ui.status.textContent='Rok 1989. Stary samochód, 40 koron i dwa punkty handlowe. Podejdź do auta (E), przyjmij zlecenie (J), jedź do drugiej osady.';
+  ui.status.textContent='Rok 1989. Otwarty świat, niezależna kolej i sieć dróg. E: samochód, M: mapa, J: transport. Zapis 0.3.x nie pasuje do nowego świata.';
   document.getElementById('exportSave').onclick=()=>{
     const blob=new Blob([JSON.stringify(snapshot(),null,2)],{type:'application/json'});
     const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='drogi-pogranicza.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
@@ -346,7 +319,7 @@ async function boot(){
     fps=fps*.95+(.05/raw);
     const jump=resetRequested;resetRequested=false;
     step(Math.min(raw,0.25),jump);render();
-    if(now-display>250){display=now;ui.readout.textContent=(flying?'FREE CAMERA | '+Math.round((keys.has('ShiftLeft')||keys.has('ShiftRight')?BOOST_SPEED:FLY_SPEED)*3.6)+' km/h max | '+Math.round(fly.y-land.height(fly.x,fly.z,true))+' m AGL | F return':driving?Math.round(Math.abs(car.speed)*3.6)+' km/h'+(car.speed<-.1?' · R':'')+' | E exit · C camera':Math.round(player.distance)+' m explored | '+(Math.hypot(player.x-car.x,player.z-car.z)<4.5?'E enter car':'On foot'))+' | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');document.getElementById('notice').textContent=clock()<noticeUntil?notice:'';
+    if(now-display>250){display=now;ui.readout.textContent=(flying?'FREE CAMERA | '+Math.round((keys.has('ShiftLeft')||keys.has('ShiftRight')?BOOST_SPEED:FLY_SPEED)*3.6)+' km/h max | '+Math.round(fly.y-land.height(fly.x,fly.z,true))+' m AGL | F return':driving?Math.round(Math.abs(car.speed)*3.6)+' km/h · '+(car.gear<0?'R':car.gear||1)+' · '+Math.round(car.rpm||850)+' rpm'+' | E exit · C camera':Math.round(player.distance)+' m explored | '+(Math.hypot(player.x-car.x,player.z-car.z)<4.5?'E enter car':'On foot'))+' | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');document.getElementById('notice').textContent=clock()<noticeUntil?notice:'';
       const n=nearSite(),dest=economy.job?sites[economy.job.to]:sites[n===0?1:0];
       const distance=Math.hypot(player.x-dest.x,player.z-dest.z);
       const bearing=dest.z>=player.z?'na północ (+Z)':'na południe (-Z)';
@@ -354,6 +327,6 @@ async function boot(){
       document.getElementById('mission').textContent=(economy.job?'Ładunek: '+dest.name+' / '+economy.job.pay+' kor.':'Cel: '+dest.name)+' · '+Math.round(distance)+' m '+bearing;
       document.getElementById('services').textContent=n>=0&&!flying?sites[n].name+' | J transport · B paliwo (3 kor./l) · N naprawa (12 kor.) · 1 kup ('+(n===0?5:11)+') · 2 sprzedaj ('+(n===0?4:9)+')':economy.fuel<=0?'Brak paliwa - R powrót awaryjny do Brzezin':'M mapa · F kamera · K zapis · E samochód';}
   });
-  window.__myworld={player,car,economy,sites,world,renderer,camera,get driving(){return driving;},get flying(){return flying;},fly,ready:true};
+  window.__myworld={player,car,economy,sites,world,tiles,consist,renderer,camera,get driving(){return driving;},get flying(){return flying;},fly,ready:true};
 }
 boot().catch(e=>{console.error(e);ui.status.textContent='Unable to start: '+e.message+' — use Chrome or Edge with WebGPU enabled.';ui.start.disabled=true;});
