@@ -1,8 +1,8 @@
 # Drogi Pogranicza / MyWorld
 
-0.4.0-preview • A small transport game set in a fictional Eastern European countryside, 1989.
+0.4.1-preview • A small transport game set in a fictional Eastern European countryside, 1989.
 
-Independent experimental adaptation of [The Golden Line](https://github.com/StarKnightt/golden-line) by Prasenjit Nayak (MIT). The original repository is not modified. MyWorld retains its WebGPU terrain, atmosphere, vegetation, water and landscape structures, but replaces the train, cinematic camera, train audio and steam with a player-controlled camera.
+Independent experimental adaptation of [The Golden Line](https://github.com/StarKnightt/golden-line) by Prasenjit Nayak (MIT). The original repository is not modified. MyWorld retains the original WebGPU atmosphere and train model, with a new 2D world generator and player-controlled camera.
 
 ## Controls
 
@@ -15,6 +15,10 @@ Independent experimental adaptation of [The Golden Line](https://github.com/Star
 - R: reset to spawn.
 - H: toggle HUD.
 - Mouse sensitivity slider in the pause menu.
+
+## 0.4.1: polish and consistency
+
+Keeps the 0.4.0 world and road coordinates and version-2 save format. Adds textured terrain and asphalt, consistent normals at tile seams, more clustered trees, shrubs and nearby grass, smoother road mesh sampling and crossing decks. Railway crossings have animated barriers, flashing warning lamps, a shared periodic train schedule, map markers and entry blocking while closed. Cars already on the crossing can leave; full vehicle/train impact physics are not simulated. Revised force model uses vehicle mass, gear ratios, torque curve, aerodynamic drag, rolling resistance and grip. Four terrain contact samples feed wheel offsets, pitch and roll springs. First-person cabin retains pillars and roof; windows are hidden in that mode for visibility. Added rail, road and vehicle tests. Graphics and physics remain approximations, not full Golden Line visual parity or a rigid-body simulator. Actual GPU playtest still required.
 
 ## 0.4.0: independent 2D world, railway and car dynamics
 

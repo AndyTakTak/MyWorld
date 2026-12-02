@@ -25,19 +25,20 @@ export function createCarModel(){
   box(body,1.76,.15,.85,0,.88,1.55,paint);
   box(body,1.85,.13,.15,0,.47,-2.10,metal);box(body,1.85,.13,.15,0,.47,2.10,metal);
   box(body,1.05,.26,.06,0,.68,-2.065,trim);
+  for(let i=0;i<6;i++)box(body,.98,.014,.026,0,.58+i*.032,-2.105,metal);
   for(const s of [-1,1]){
     box(body,.36,.19,.075,s*.66,.74,-2.07,lamp);
     box(body,.34,.17,.075,s*.66,.73,2.07,red);
     box(body,.08,.08,.18,s*.89,.90,-.30,metal);
     box(body,.045,.10,2.6,s*.891,.55,.04,trim);
   }
-  const cabin=new THREE.Group();body.add(cabin);
+  const cabin=new THREE.Group();body.add(cabin);const windows=new THREE.Group();cabin.add(windows);
   // Sloped glass and slender pillars are separate from the hood so first-person view can hide them.
   box(cabin,1.51,.10,1.42,0,1.56,.23,paint);
-  const windshield=box(cabin,1.48,.65,.045,0,1.23,-.67,glass);windshield.rotation.x=-.48;
-  const back=box(cabin,1.48,.64,.045,0,1.23,1.10,glass);back.rotation.x=.48;
+  const windshield=box(windows,1.48,.65,.045,0,1.23,-.67,glass);windshield.rotation.x=-.48;
+  const back=box(windows,1.48,.64,.045,0,1.23,1.10,glass);back.rotation.x=.48;
   for(const s of [-1,1]){
-    box(cabin,.045,.59,1.47,s*.76,1.22,.23,glass);
+    box(windows,.045,.59,1.47,s*.76,1.22,.23,glass);
     for(const z of [-.54,.23,1.0])box(cabin,.065,.63,.075,s*.765,1.23,z,paint);
     box(cabin,.10,.10,1.55,s*.74,1.53,.23,paint);
   }
@@ -64,8 +65,8 @@ export function createCarModel(){
   return {root,update(car,originZ,firstPerson){
     root.position.set(car.x,car.y+.03,car.z-originZ);
     root.rotation.y=car.heading;body.rotation.x=car.pitch||0;body.rotation.z=car.roll||0;
-    cabin.visible=!firstPerson;interior.visible=firstPerson;
-    for(const w of wheels){w.pivot.rotation.y=w.front?car.steer:0;w.spin.rotation.x=-car.wheelAngle;w.pivot.position.y=WHEEL_RADIUS-(car.pitch||0)*w.pivot.position.z*.25+(car.roll||0)*w.pivot.position.x*.25;}
+    cabin.visible=true;windows.visible=!firstPerson;interior.visible=true;
+    for(let i=0;i<wheels.length;i++){const w=wheels[i];w.pivot.rotation.y=w.front?car.steer:0;w.spin.rotation.x=-car.wheelAngle;w.pivot.position.y=WHEEL_RADIUS+(car.wheelTravel?.[i]||0);}
     steering.rotation.z=-car.steer*2.8;
   }};
 }

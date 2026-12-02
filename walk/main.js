@@ -8,7 +8,7 @@ import {createOrigin} from './render/origin.js';
 import {createTerrainMaterial,horizonVisibility} from './render/terrain-material.js';
 import {LAYER,g} from './render/globals.js';
 import {SEED} from './world/config.js';
-import {createWorld2D,ROAD_HALF,RAIL_X} from './world2d.js';
+import {createWorld2D,ROAD_HALF,RAIL_X,trainFrontNear,TRAIN_SPEED,crossingClosed} from './world2d.js';
 import {createWorldRender} from './world-render.js';
 import {createConsist} from './train/consist.js';
 import {create as createTrain} from './train/index.js';
@@ -55,7 +55,7 @@ function applySave(s){
   for(const [obj,fields] of [[s.player,['x','y','z','distance']],[s.car,['x','y','z','heading','steer','wheelAngle']]]){
     if(!obj||!fields.every(k=>Number.isFinite(obj[k]))||Math.abs(obj.z)>1e8||Math.abs(obj.x)>1e8)throw Error('Nieprawidłowa pozycja');
   }
-  Object.assign(player,s.player,{vy:0,grounded:true});Object.assign(car,s.car,{speed:0,steer:0});
+  Object.assign(player,s.player,{vy:0,grounded:true});Object.assign(car,s.car,{speed:0,steer:0,yawRate:0,pitchVelocity:0,rollVelocity:0,wheelTravel:[0,0,0,0]});car.y=floorAt(car.x,car.z);player.y=floorAt(player.x,player.z);
   Object.assign(economy,s.economy);driving=s.driving===true;chase=true;flying=false;previousLook=null;
   if(driving)Object.assign(player,{x:car.x,y:car.y,z:car.z});
   yaw=targetYaw=Number.isFinite(s.yaw)?wrapAngle(s.yaw):car.heading;
@@ -67,9 +67,10 @@ const car={x:0,y:0,z:0,heading:Math.PI,speed:0,steer:0,wheelAngle:0};
 let driving=false,chase=true,notice='',noticeUntil=0;
 let flying=false, previousLook=null;
 const fly={x:0,y:0,z:0};
+let trainTime=0;
 function tell(message){notice=message;noticeUntil=clock()+2200;}
 function driveGround(x,z,previousY){
-  if(world.blocked(x,z,1.05))return NaN;
+  if(world.blocked(x,z,1.05)||world.railBlocked(x,z,car.x,trainTime,1.05))return NaN;
   const y=floorAt(x,z,previousY);
   const water=land.waterLevelAt(x,z);
   if(water!==null&&y<water-.10)return NaN;
@@ -78,7 +79,7 @@ function driveGround(x,z,previousY){
 function resetCar(){
   driving=false;chase=true;
   car.z=sites[0].z+3;car.x=world.roadX(0,car.z)+1.4;
-  car.y=floorAt(car.x,car.z);car.heading=Math.PI;car.speed=car.steer=car.wheelAngle=car.yawRate=car.pitch=car.roll=0;
+  car.y=floorAt(car.x,car.z);car.heading=Math.PI;car.speed=car.steer=car.wheelAngle=car.yawRate=car.pitch=car.roll=car.pitchVelocity=car.rollVelocity=0;car.gear=1;car.wheelTravel=[0,0,0,0];
 }
 function toggleCar(){
   if(driving){
@@ -109,7 +110,7 @@ function tickCar(dt){
 }
 const clock=()=>performance.now();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function floorAt(x,z){return world.surface(x,z)+(world.onRoad(x,z)?.11:0);}
+function floorAt(x,z){return world.driveSurface(x,z);}
 function reset(){
   player.z=sites[0].z;player.x=world.roadX(0,player.z)-1.4;
   player.y=floorAt(player.x,player.z);player.vy=0;player.grounded=true;player.distance=0;
@@ -127,7 +128,7 @@ function tickPlayer(dt){
   // Sliding along blocked axes rather than entering deep water or steep cliffs.
   for(const [a,b] of [[dx,0],[0,dz]]){
     const x=player.x+a,z=player.z+b;
-    if(world.blocked(x,z,.3))continue;
+    if(world.blocked(x,z,.3)||world.railBlocked(x,z,player.x,trainTime,.3))continue;
     if(Math.hypot(x-car.x,z-car.z)<1.15 && Math.hypot(x-car.x,z-car.z)<Math.hypot(player.x-car.x,player.z-car.z))continue;
     const floor=floorAt(x,z,player.y), old=floorAt(player.x,player.z,player.y);
     const water=land.waterLevelAt(x,z);
@@ -164,7 +165,7 @@ async function boot(){
   const ctx={THREE,renderer,scene,camera,post,world,consist,origin,atmosphere,lighting,textures,tod,LAYER,g,horizonVisibility,params:new URLSearchParams(location.search)};
   ui.status.textContent='Przygotowanie oryginalnego pociągu…';
   const train=await createTrain(ctx);
-  let trainTime=0,trainS=-200;
+  let trainS=-200;
   const cameraTrue=new THREE.Vector3();
   const frame={dt:0,time:0,sFront:0,speed:0,originZ:0,camera,cameraTrue,shotId:'walk',interior:false,tunnelFactor:0,trainInTunnel:false,params:tod.params,director:false,jumped:false,cut:0,clearPoles:null,dazzle:0};
   let focus=Infinity, dirty=true, resetRequested=false;
@@ -211,9 +212,9 @@ async function boot(){
     tiles.focus(viewX,viewZ,jump);tiles.apply(jump?12:flying?3:1);
     // Periodic logical northbound services; render the nearest one using the original locomotive.
     trainTime+=dt;
-    const phase=-200+trainTime*14;
-    trainS=phase+Math.round((viewZ-phase)/3200)*3200;
-    consist.update(trainS,trainTime,14);
+    trainS=trainFrontNear(viewZ,trainTime);
+    consist.update(trainS,trainTime,TRAIN_SPEED);
+    tiles.update(viewX,viewZ,trainTime,dt);
     carModel.update(car,origin.z,driving&&!chase&&!flying);
     serviceModels.forEach((m,i)=>{const s=sites[i];m.position.set(s.x,s.y,s.z-origin.z);m.visible=Math.hypot(s.x-viewX,s.z-viewZ)<3000;});
     if(flying){
@@ -244,7 +245,7 @@ async function boot(){
     frame.tunnelFactor=0;
     atmosphere.uniforms.hazeScale.value=1;
     renderer.toneMappingExposure=tod.params.exposure;post.setGlare(0,0);
-    Object.assign(frame,{dt,time:trainTime,originZ:origin.z,sFront:trainS,speed:14,jumped:jump,params:tod.params});
+    Object.assign(frame,{dt,time:trainTime,originZ:origin.z,sFront:trainS,speed:TRAIN_SPEED,jumped:jump,params:tod.params});
     train.update(frame);
     if(jump){frame.cut++;dirty=true;}
     atmosphere.follow(cameraTrue,camera,canvas.height);
@@ -286,7 +287,7 @@ async function boot(){
     try{await canvas.requestPointerLock({unadjustedMovement:true});}
     catch(e){try{await canvas.requestPointerLock();}catch(err){ui.status.textContent='Mouse capture failed: '+err.message;ui.overlay.hidden=false;}}
   }
-  const worldMap=createWorldMap({world,sites,player,car,fly,economy,isFlying:()=>flying,minZ,onClose:closeMap});
+  const worldMap=createWorldMap({world,sites,player,car,fly,economy,isFlying:()=>flying,minZ,onClose:closeMap,trainAt:z=>trainFrontNear(z,trainTime)});
   function openMap(){
     if(mapOpen)return;
     mapOpen=true;locked=false;keys.clear();ui.overlay.hidden=true;ui.reticle.hidden=true;
@@ -316,10 +317,11 @@ async function boot(){
   renderer.setAnimationLoop(()=>{
     const now=clock(),raw=Math.max(0.001,(now-last)/1000);last=now;
     if(mapOpen)return;
+    if(!locked&&!resetRequested){render();return;}
     fps=fps*.95+(.05/raw);
     const jump=resetRequested;resetRequested=false;
     step(Math.min(raw,0.25),jump);render();
-    if(now-display>250){display=now;ui.readout.textContent=(flying?'FREE CAMERA | '+Math.round((keys.has('ShiftLeft')||keys.has('ShiftRight')?BOOST_SPEED:FLY_SPEED)*3.6)+' km/h max | '+Math.round(fly.y-land.height(fly.x,fly.z,true))+' m AGL | F return':driving?Math.round(Math.abs(car.speed)*3.6)+' km/h · '+(car.gear<0?'R':car.gear||1)+' · '+Math.round(car.rpm||850)+' rpm'+' | E exit · C camera':Math.round(player.distance)+' m explored | '+(Math.hypot(player.x-car.x,player.z-car.z)<4.5?'E enter car':'On foot'))+' | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');document.getElementById('notice').textContent=clock()<noticeUntil?notice:'';
+    if(now-display>250){display=now;ui.readout.textContent=(flying?'FREE CAMERA | '+Math.round((keys.has('ShiftLeft')||keys.has('ShiftRight')?BOOST_SPEED:FLY_SPEED)*3.6)+' km/h max | '+Math.round(fly.y-land.height(fly.x,fly.z,true))+' m AGL | F return':driving?Math.round(Math.abs(car.speed)*3.6)+' km/h · '+(car.gear<0?'R':car.gear||1)+' · '+Math.round(car.rpm||850)+' rpm'+' | E exit · C camera':Math.round(player.distance)+' m explored | '+(Math.hypot(player.x-car.x,player.z-car.z)<4.5?'E enter car':'On foot'))+' | '+Math.round(fps)+' FPS | '+(tod.t<.4?'Golden hour':tod.t<.8?'Sunset':'Blue hour');const rz=world.crossingZ(Math.round((player.z-world.crossingZ(0))/512));document.getElementById('notice').textContent=clock()<noticeUntil?notice:(Math.abs(player.x-RAIL_X)<40&&Math.abs(player.z-rz)<18&&crossingClosed(rz,trainTime)?'UWAGA: przejazd kolejowy zamknięty':'');
       const n=nearSite(),dest=economy.job?sites[economy.job.to]:sites[n===0?1:0];
       const distance=Math.hypot(player.x-dest.x,player.z-dest.z);
       const bearing=dest.z>=player.z?'na północ (+Z)':'na południe (-Z)';

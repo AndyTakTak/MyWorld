@@ -2,7 +2,7 @@
 export function project(x,z,v){return {x:v.w/2+(x-v.x)/v.scale,y:v.h/2-(z-v.z)/v.scale};}
 export function unproject(x,y,v){return {x:v.x+(x-v.w/2)*v.scale,z:v.z-(y-v.h/2)*v.scale};}
 export function zoomAt(v,x,y,scale){const p=unproject(x,y,v);return {...v,scale,x:p.x-(x-v.w/2)*scale,z:p.z+(y-v.h/2)*scale};}
-export function createWorldMap({world,sites,player,car,fly,economy,isFlying,minZ,onClose}){
+export function createWorldMap({world,sites,player,car,fly,economy,isFlying,minZ,onClose,trainAt}){
  const panel=document.getElementById('mapPanel'),canvas=document.getElementById('mapCanvas'),ctx=canvas.getContext('2d');
  const info=document.getElementById('mapInfo');
  const {terrain,track}=world;
@@ -57,6 +57,7 @@ export function createWorldMap({world,sites,player,car,fly,economy,isFlying,minZ
   function label(p,t,color,offset=12){ctx.font='600 13px system-ui';ctx.lineWidth=4;ctx.strokeStyle='#eee6d0';ctx.strokeText(t,p.x+offset,p.y-7);ctx.fillStyle=color;ctx.fillText(t,p.x+offset,p.y-7);}
   function dot(x,z,color,t,r=6){const p=project(x,z,v);if(p.x<0||p.x>w||p.y<0||p.y>h)return;ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();ctx.strokeStyle='#f8efd9';ctx.lineWidth=2;ctx.stroke();if(t)label(p,t,color);}
   for(const s of sites)dot(s.x,s.z,s===dest?'#b16d18':'#68543b',s.name+(s===dest?' • CEL':''),8);
+  if(trainAt){const front=trainAt(v.z);for(let z=front-6400;z<=front+6400;z+=3200)dot(track.X(z),z,'#52505a','Pociąg',5);}
   const together=Math.hypot(car.x-player.x,car.z-player.z)<2*scale;
   dot(car.x,car.z,'#7e412e',together?'':'Samochód',7);
   dot(player.x,player.z,'#245d92',together?'Ty / auto':'Ty',5);
