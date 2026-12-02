@@ -18,8 +18,9 @@ catch { git(['fetch','--depth=1','origin',sha]); }
 git(['checkout','--detach','--force',sha]);
 const actual = execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8'}).trim();
 if(actual!==sha) throw Error('Unexpected upstream commit');
-for(const name of ['main.js','car-model.js','vehicle-physics.js','free-camera.js','economy.js','road.js','world-map.js','road-network.js'])fs.copyFileSync(path.join(root,'walk',name),path.join(source,'src',name));
-fs.copyFileSync(path.join(root,'walk','index.html'),path.join(source,'src','index.html'));
+fs.copyFileSync(path.join(root,'walk','station-main.js'),path.join(source,'src','main.js'));
+fs.copyFileSync(path.join(root,'walk','station-service.js'),path.join(source,'src','station-service.js'));
+fs.copyFileSync(path.join(root,'walk','station-index.html'),path.join(source,'src','index.html'));
 // Preserve original Golden Line renderer, world, railway, train and effects without modifications.
 execFileSync(npm,['install','--no-audit','--no-fund'],{cwd:source,stdio:'inherit',shell:process.platform==='win32'});
 execFileSync(npm,['run','build'],{cwd:source,stdio:'inherit',shell:process.platform==='win32'});
